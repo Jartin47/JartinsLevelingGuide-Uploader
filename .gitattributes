@@ -1,0 +1,5 @@
+# The four files players get keep Windows line ends byte for byte, in the repository and in any zip of it:
+# cmd.exe, Windows PowerShell and Notepad read them.
+*.cmd -text
+*.ps1 -text
+README.txt -text
