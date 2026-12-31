@@ -1,4 +1,4 @@
-Jartin's Leveling Guide: the uploader, version 1.2.0
+Jartin's Leveling Guide: the uploader, version 1.2.1
 ====================================================
 
 What this is

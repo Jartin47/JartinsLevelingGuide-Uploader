@@ -40,7 +40,7 @@ param(
   [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.2.0'
+$Version = '1.2.1'
 
 # Where the codes go: the "formResponse" address of the author's form, and the name of the field that takes
 # the code (the form's one question). Players can open the same form at forms.gle/oQCDgwnpdmfdC45J9 and paste
@@ -509,7 +509,7 @@ function New-Count {
     spell = New-Object regex('^(\d{1,8}),"[^\r\n]*?",0x-?[0-9a-f]+(?:,(.*))?$', ($o::Compiled -bor $o::CultureInvariant))
     classOf = @{}; sides = @{}; kinds = @{}; levels = @{}; ourFoes = @{}; casts = @{}
     parts = [ordered]@{}; part = $null; key = ''
-    me = ''; place = '-'; day = ''; dayAt = 0; advanced = $true; blow = 'SWING_DAMAGE_LANDED'
+    me = ''; place = '-'; day = ''; date = ''; dayAt = 0; advanced = $true; blow = 'SWING_DAMAGE_LANDED'
     from = -1; to = 0; mine = $false; others = $false; before = -1; blows = 0
   }
   foreach ($w in $ClassSpells.Keys) { foreach ($id in ($ClassSpells[$w] -split '\s+')) { if ($id) { $c.classOf[$id] = $w } } }
@@ -604,10 +604,17 @@ function Count-Line($c, $g) {
   if ($what -eq 1 -and $c.blow -ne 'SWING_DAMAGE' -and ($a -ne 5 -or $c.levels.ContainsKey($from))) { return }
 
   # ---- when, where and whose
-  $day = $g[3].Value + $g[1].Value.PadLeft(2, '0') + $g[2].Value.PadLeft(2, '0')
-  if ($day -ne $c.day) {
+  $date = $g[3].Value + $g[1].Value.PadLeft(2, '0') + $g[2].Value.PadLeft(2, '0')
+  if ($date -ne $c.date) {
     $c.dayAt = 86400 * (New-Object DateTime ([int]$g[3].Value), ([int]$g[1].Value), ([int]$g[2].Value)).Subtract($epoch.Date).TotalDays
-    $c.day = $day; $c.key = ''
+    $c.date = $date
+  }
+  $at = $c.dayAt + 3600 * [int]$g[4].Value + 60 * [int]$g[5].Value + [int]$g[6].Value + [int]$g[7].Value / 1000
+  # Past midnight a fight stays whole, with the day it began on, and so does what follows it up to the next blow:
+  # a day without a fight is not sent, so a fight cut in two would lose its first half.
+  if ($date -ne $c.day -and ($c.from -lt 0 -or ($what -le 5 -and ($at - $c.to -gt $Pause -or $at -lt $c.to - 1)))) {
+    End-Fight $c
+    $c.day = $date; $c.key = ''
   }
   $me = ''
   if ($a -eq 1) { $me = $from } elseif ($b -eq 1) { $me = $to }
@@ -713,7 +720,6 @@ function Count-Line($c, $g) {
     if ($what -eq 3 -and $t.Length -gt 1 -and $t[1] -eq '1') { $hand = 4 }   # the off hand: the log says so for misses only
   } elseif ($t.Length -ne $o + 10 + [int]($what -eq 4) -or $t[$o] -notmatch '^\d{1,9}$') { return }
 
-  $at = $c.dayAt + 3600 * [int]$g[4].Value + 60 * [int]$g[5].Value + [int]$g[6].Value + [int]$g[7].Value / 1000
   if ($c.from -ge 0 -and ($at - $c.to -gt $Pause -or $at -lt $c.to - 1)) { End-Fight $c }
   if ($c.from -lt 0) { $c.from = $at }
   $c.to = $at

@@ -6,7 +6,7 @@ an addon cannot reach the internet. This program sends that record to the guide'
 corrected. Running it is up to you: the addon works without it.
 
 ## Get it
-1. Download `JartinsLevelingGuide-Uploader-1.2.0.zip` from the
+1. Download `JartinsLevelingGuide-Uploader-1.2.1.zip` from the
    [latest release](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/releases/latest) and unzip it
    (right-click it, **Extract All**).
 2. Put the folder anywhere you like: your Desktop, your Documents, the game folder, another drive. The program
@@ -31,6 +31,11 @@ place.
 - `README.txt` says what is sent (no character, account or realm names, no chat, gear or gold), where it
   goes and how to stop it. Read it first.
 - After each send of combat numbers, `combat-numbers-last-sent.txt` holds all that was sent.
+
+## What is new in 1.2.1
+- Fixed, for players who send combat numbers and play past midnight: 1.2.0 counted the last fight before midnight for
+  the next day, and lost its numbers when no other fight from that day and place was in the same send. Nothing with a
+  name was sent because of it.
 
 ## What is new in 1.2.0
 - Automatic sending now sends after you play. Until 1.1.0 it ran only once at each sign-in to Windows, at most once in
