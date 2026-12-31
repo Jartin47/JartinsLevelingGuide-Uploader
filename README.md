@@ -6,7 +6,7 @@ an addon cannot reach the internet. This program sends that record to the guide'
 corrected. Running it is up to you: the addon works without it.
 
 ## Get it
-1. Download `JartinsLevelingGuide-Uploader-1.1.0.zip` from the
+1. Download `JartinsLevelingGuide-Uploader-1.2.0.zip` from the
    [latest release](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/releases/latest) and unzip it
    (right-click it, **Extract All**).
 2. Put the folder anywhere you like: your Desktop, your Documents, the game folder, another drive. The program
@@ -16,17 +16,27 @@ corrected. Running it is up to you: the addon works without it.
 ## Use it
 1. Play with the guide on, then log out of the game (or type `/reload`).
 2. Double-click **Send my data**.
-3. The first time it says what it is about to send and asks. It then asks whether to do this by itself each
-   time you sign in to Windows; **Automatic sending on or off** changes that later.
+3. The first time it says what it is about to send and asks. If it finds a combat log, it asks whether to send
+   numbers from it too (damage, hits, misses, by spell and creature; no names). It then asks whether to send by
+   itself after you play; **Automatic sending on or off** changes both answers later.
 
-The window says each time what was found, what was sent and what to do next. If you said yes to automatic sending
-and move the folder later, run **Send my data** once from the new place.
+With automatic sending the program stays running in the background: it watches the guide's saved file and sends when
+the game has written it, at each logout and `/reload`. The window of **Send my data** says whether it is running, what
+was found, what was sent and what to do next. If you move the folder later, run **Send my data** once from the new
+place.
 
 ## What it is
 - `upload.ps1`, a Windows PowerShell script, and two launchers. All are plain text: open them in Notepad to
   read exactly what they do.
 - `README.txt` says what is sent (no character, account or realm names, no chat, gear or gold), where it
   goes and how to stop it. Read it first.
+- After each send of combat numbers, `combat-numbers-last-sent.txt` holds all that was sent.
+
+## What is new in 1.2.0
+- Automatic sending now sends after you play. Until 1.1.0 it ran only once at each sign-in to Windows, at most once in
+  20 hours, so an evening's data waited for a later sign-in.
+- With a yes of its own it sends numbers from the combat log. The log itself never leaves your PC.
+- On a network folder it offers to keep a copy of itself on this PC for the automatic sending.
 
 ## What is new in 1.1.0
 - It finds the game wherever it is installed (1.0 knew the folders above its own and `C:\Program Files` only).

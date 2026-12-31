@@ -9,6 +9,13 @@
 # guide passed to yours in game, each under a random install id.
 # What it does not hold: character names, account names, chat, gear, gold, passwords or where you have been.
 #
+# With a yes of its own it also sends numbers from the game's combat log: damage, hits, misses, by spell and creature.
+# No names, and never a line of the log. What exactly: see "the combat log: numbers only" below, and the file
+# "combat-numbers-last-sent.txt" that is written beside this script after each send.
+#
+# With another yes it stays running in the background from sign-in on, watches the guide's saved file and sends when
+# the game has written it (at each logout and /reload): see "the part that stays running" below.
+#
 # What this script does: it finds the game folder, looks in the guide's saved file for those codes and for
 # nothing else, sends them, and remembers what it sent so the same data is not sent twice. It changes no game
 # file and needs no administrator rights. Run it with "Send my data.cmd" in this folder.
@@ -17,8 +24,10 @@
 # you typed last time, the game's entry in Windows' list of programs, Battle.net's list of its games, a game
 # that is running, and the usual places on each drive). None of that is ever sent.
 param(
-  [switch]$Auto,            # started by the Startup shortcut: asks nothing, sends at most once in 20 hours
-  [switch]$Setup,           # only ask whether to send at each Windows sign-in
+  [switch]$Auto,            # started by the Startup shortcut: asks nothing, leaves the sending to the one that stays
+  [switch]$Setup,           # only ask what may be sent by itself
+  [switch]$Watch,           # the one that stays running and starts the sends
+  [switch]$Watched,         # one send started by it
   [string]$Wow = '',        # the game folder; when given, it is the only place looked in
   [string]$Endpoint = '',   # for the tests: another address to post to
   [string]$Field = '',      # for the tests: the form field's name
@@ -27,10 +36,11 @@ param(
   [string]$Answer = '',     # for the tests: the answers to the questions, a letter each (y or n)
   [string]$Look = '',       # for the tests: a folder that plays this PC; nothing outside it is looked at
   [string]$Typed = '',      # for the tests: the folders typed when asked, with | between them
-  [int]$Wait = 15           # for the tests: seconds between two looks for the internet
+  [int]$Wait = 15,          # for the tests: seconds between two looks for the internet
+  [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.1.0'
+$Version = '1.2.0'
 
 # Where the codes go: the "formResponse" address of the author's form, and the name of the field that takes
 # the code (the form's one question). Players can open the same form at forms.gle/oQCDgwnpdmfdC45J9 and paste
@@ -40,10 +50,19 @@ $FormField = 'entry.659937563'
 
 $MaxCode = 32000          # the guide makes codes of 30,000 characters at most: the form refuses an answer past about 32,700
 $MaxParts = 100
-$AutoEvery = 20 * 3600    # seconds between sends when started by the Startup shortcut
+$LookEvery = 45           # the background part: seconds between two looks at the saved file's time and size,
+$StepEvery = 5            #   ... while it waits for the game to finish writing,
+$StillFor = 10            #   ... the file has to stand still before it is read,
+$AutoEvery = 120          #   ... after a send before the next automatic one,
+$RetryEvery = 120         #   ... after a send that failed (then twice that, and so on, an hour at most)
+if ($Pace -match '^\d+,\d+,\d+,\d+,\d+$') { $LookEvery, $StepEvery, $StillFor, $AutoEvery, $RetryEvery = [int[]]$Pace.Split(',') }
 $KeepRuns = 10            # how many runs are remembered, a line each
 $ShortcutName = 'Jartins Leveling Guide - send my data.lnk'
 $LauncherName = 'Send my data.cmd'
+$NumbersName = 'combat-numbers-last-sent.txt'
+$NoLog = 'No combat log was found for the numbers. To make one, type /combatlog in the game (from version 2.27.3 the guide has an option for it).'
+$NetworkNote = 'Automatic sending works only while the network folder this program lies on can be reached; better copy the folder onto this PC.'
+$epoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 $English = [System.Globalization.CultureInfo]::InvariantCulture
 $script:Answers = $Answer
 $script:TypedLeft = @($Typed.Split('|'))
@@ -51,23 +70,40 @@ $script:Why = ''          # why the last thing failed, for the window
 $script:WhyKept = ''      # the same without details, for the list of runs
 $script:Games = @()       # the game folders found: a table each, with "path" and "how"
 $script:Lock = $null
+$script:Base = $PSScriptRoot   # the folder automatic sending starts from
+$script:Kept = $true      # whether the state file could be written
+$script:NoAnswer = $false # whether the last question got no answer at all
+if ($Watch -or $Watched) { $Auto = $true }
 
 function Say([string]$text) { if (-not $Auto) { Write-Host $text } }
 
-function Ask([string]$question) {
+# A question, y or n. $enter: what Enter alone means ('y', 'n', or nothing: it is asked again).
+function Ask([string]$question, [string]$enter = '') {
+  $script:NoAnswer = $false
+  $hint = ' (y/n)'
+  if ($enter -ne '') { $hint = ' (y/n, Enter alone is ' + @{ y = 'yes'; n = 'no' }[$enter] + ')' }
   for ($try = 0; $try -lt 3; $try++) {
     if ($script:Answers.Length -gt 0) {
       $a = $script:Answers.Substring(0, 1)
       $script:Answers = $script:Answers.Substring(1)
     } elseif ($Answer -ne '') {
+      $script:NoAnswer = $true
       return $false   # a test that gave too few answers: never wait at a prompt
     } else {
-      $a = Read-Host ($question + ' (y/n)')
+      $a = Read-Host ($question + $hint)
+      if ($null -eq $a) { $script:NoAnswer = $true; return $false }   # the window's input is closed
     }
     if ($a -match '^\s*[yY]') { return $true }
     if ($a -match '^\s*[nN]') { return $false }
+    if ($enter -ne '' -and $a.Trim() -eq '') { return $enter -eq 'y' }
   }
   return $false
+}
+
+function Get-Now {   # seconds since 1970. In a test the made-up PC's clock may go ahead or back.
+  $t = [Math]::Floor(([DateTime]::UtcNow - $epoch).TotalSeconds)
+  if ($Look -ne '' -and [System.IO.File]::Exists((Join $Look 'clock.txt'))) { try { $t += [int][System.IO.File]::ReadAllText((Join $Look 'clock.txt')) } catch { } }
+  return [int]$t
 }
 
 # ---------------------------------------------------------------- what is kept between runs
@@ -75,7 +111,7 @@ function Read-State([string]$path) {
   $s = @{}
   if ([System.IO.File]::Exists($path)) {
     try {
-      foreach ($line in [System.IO.File]::ReadAllLines($path)) {
+      foreach ($line in ((Read-Shared $path) -split '\r?\n')) {
         $i = $line.IndexOf('=')
         if ($i -gt 0) { $s[$line.Substring(0, $i)] = $line.Substring($i + 1) }
       }
@@ -89,8 +125,17 @@ function Write-State([string]$path, $s) {
     [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($path)) | Out-Null
     $lines = @()
     foreach ($k in ($s.Keys | Sort-Object)) { $lines += ($k + '=' + $s[$k]) }
-    [System.IO.File]::WriteAllLines($path, [string[]]$lines)
+    # written beside it and then put in its place, so that nobody ever reads half of it
+    [System.IO.File]::WriteAllLines($path + '.new', [string[]]$lines)
+    for ($try = 0; ; $try++) {
+      try {
+        if ([System.IO.File]::Exists($path)) { [System.IO.File]::Replace($path + '.new', $path, [NullString]::Value) } else { [System.IO.File]::Move($path + '.new', $path) }
+        break
+      } catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 100 }
+    }
+    $script:Kept = $true
   } catch {
+    $script:Kept = $false
     Say ('Could not remember what was sent (' + $_.Exception.Message + '). The same data may be sent again next time.')
   }
 }
@@ -101,12 +146,16 @@ function Read-Runs {
 
 # One line about this run: the time, who started it, how it went. No names, no folders, no data.
 function Note-Run([string]$word, [string]$text) {
+  if ($Watched -and ($word -eq 'nothing new' -or $word -eq 'waited')) { return }   # it looks often: only what happened is noted
   try {
     [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($runsPath)) | Out-Null
     $who = 'by hand'
     if ($Auto) { $who = 'by itself' }
     $line = [DateTime]::Now.ToString('yyyy-MM-dd HH:mm', $English) + ' | ' + $who + ' | ' + $word + ' | ' + $text
-    $lines = @(@(Read-Runs) + $line | Select-Object -Last $KeepRuns)
+    $lines = @(Read-Runs)
+    # the same failure again and again is one line, with the newest time
+    if ($Watched -and $lines.Count -gt 0 -and $lines[-1].EndsWith($line.Substring(16)) -and $word -eq 'FAILED') { $lines = @($lines | Select-Object -SkipLast 1) }
+    $lines = @($lines + $line | Select-Object -Last $KeepRuns)
     [System.IO.File]::WriteAllLines($runsPath, [string[]]$lines)
   } catch { }
 }
@@ -123,7 +172,7 @@ function Finish([int]$code, [string]$word, [string]$text) {
 }
 
 function When([double]$seconds) {
-  $t = (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)).AddSeconds($seconds).ToLocalTime()
+  $t = $epoch.AddSeconds($seconds).ToLocalTime()
   return $t.ToString('d MMM yyyy, HH:mm', $English)
 }
 
@@ -334,6 +383,680 @@ function Read-StagedPatiently([string]$path) {
   return $s
 }
 
+# ---------------------------------------------------------------- the combat log: numbers only
+# With the player's own yes (asked apart from the yes for the quest data) this part counts what is in the game's
+# combat logs and sends the counts. The log itself never leaves this PC, nor does any line of it.
+#
+# How names are kept out: a line of the log is taken apart by one pattern ($LogLine) that skips the names without
+# picking them up, and nothing but numbers and the class words below is ever written into a record. The ids the log
+# has for players and creatures are held in memory while a log is read, to tell a creature's kind and to count each
+# player once; of a creature's id only its kind (the number Wowhead knows it by) goes on. Right before anything is
+# kept, shown or sent, Test-Numbers looks at the whole record again and refuses it unless it is made of the known
+# rows with nothing in them but numbers, class words, points and a "-" for an unknown place.
+#
+# Who is "me": the log marks the player who wrote it in the flags of every unit ("mine", and a player). Without such
+# a line in what is read, nothing of it is counted. Other players count only while they are in the group, and only as
+# one sum for each class. The class is known when at least three casts were spells that only one class has (by their
+# numbers), else the word is OTHER.
+$LogVersion = '22'        # the kind of log this program knows, and the game's own number in the log's first line
+$LogProject = '18'
+$LogDays = 30             # logs older than this are left alone
+$LogBudget = 300MB        # read at most this much in one run; the rest is read in the next
+$LogBlock = 1MB        # and this much at a time
+$MaxRecord = 30000        # characters in one part
+$MaxWaiting = 20          # parts that may wait to be sent before no more is read
+$Pause = 6                # seconds without a blow that end a fight
+$MaxRest = 300            # a longer time between two fights is no rest
+
+# Spells only one class casts (all ranks), by number: they tell a player's class.
+$ClassSpells = @{
+  WARRIOR = @'
+78 100 284 285 772 845 1608 1680 1715 2565 5242 5308 6178 6192 6343 6546 6547 6548 6572 6574 6673
+7369 7372 7373 7379 7384 7386 7405 7887 8198 8204 8205 8380 11549 11550 11551 11564 11565 11566
+11567 11572 11573 11574 11578 11580 11581 11584 11585 11596 11597 11600 11601 11608 11609 12294
+20569 20647 20658 20660 20661 20662 21551 21552 21553 23881 23892 23893 23894 23922 23923 23924
+23925 25286 25288 25289
+'@
+  PALADIN = @'
+635 639 647 879 1026 3472 5614 5615 10312 10313 10314 10328 10329 19740 19742 19750 19834 19835
+19836 19837 19838 19850 19852 19853 19854 19939 19940 19941 19942 19943 19968 19980 19981 19982
+19993 20116 20154 20162 20271 20287 20288 20289 20290 20291 20292 20293 20305 20306 20307 20308
+20922 20923 20924 21082 21084 25290 25291 25292 26573 412020 415068 415069 415070 415071 415072
+415073 1313342 1313343 1313344 1313345 1313346 1313348 1313349 1313350 1313351 1313352
+'@
+  HUNTER = @'
+1130 1495 1978 2643 2973 2974 3044 5116 13549 13550 13551 13552 13553 13554 13555 14260 14261 14262
+14263 14264 14265 14266 14267 14268 14269 14270 14271 14281 14282 14283 14284 14285 14286 14287
+14323 14324 14325 25295 409691 409693 409748 409750 409751 409752 409754 409755 415335 415336 415337
+415338 415340 415341 415342 415343 425728 425729 425730 425732 425733 425734 425735 425736 425737
+'@
+  ROGUE = @'
+53 703 1752 1757 1758 1759 1760 1766 1767 1768 1769 1776 1777 1943 2098 2589 2590 2591 5171 6760
+6761 6762 6774 8621 8623 8624 8629 8631 8632 8633 8639 8640 8676 8721 8724 8725 11267 11268 11269
+11273 11274 11275 11279 11280 11281 11285 11286 11289 11290 11293 11294 11299 11300 16511 25300
+31016
+'@
+  PRIEST = @'
+17 139 585 589 591 592 594 598 600 970 984 992 1004 2050 2052 2053 2054 2055 2060 2061 2767 3747
+6060 6063 6064 6065 6066 6074 6075 6076 6077 6078 8092 8102 8103 8104 8105 8106 9472 9473 9474 10892
+10893 10894 10898 10899 10900 10901 10915 10916 10917 10927 10928 10929 10933 10934 10945 10946
+10947 10963 10964 10965 14914 15261 15262 15263 15264 15265 15266 15267 15407 17311 17312 17313
+17314 18807 25314 25315 425268 425269 425270 425271 425272 425273 425274 425275 425276 425277
+'@
+  SHAMAN = @'
+324 325 331 332 403 421 529 547 548 905 913 915 930 939 943 945 959 1064 2860 6041 8004 8005 8008
+8010 8042 8044 8045 8046 8050 8052 8053 8056 8058 8134 10391 10392 10395 10396 10412 10413 10414
+10431 10432 10447 10448 10466 10467 10468 10472 10473 10605 10622 10623 15207 15208 17364 25357
+29228 408439 408440 408441 408442 408443 408472 408473 408474 408475 408477 408479 408481 408482
+408484 408507
+'@
+  MAGE = @'
+10 116 120 122 133 143 145 205 837 865 1449 2120 2121 2136 2137 2138 2948 3140 5143 5144 5145 6131
+6141 7322 8400 8401 8402 8406 8407 8408 8412 8413 8416 8417 8422 8423 8427 8437 8438 8439 8444 8445
+8446 8492 10148 10149 10150 10151 10159 10160 10161 10179 10180 10181 10185 10186 10187 10197 10199
+10201 10202 10205 10206 10207 10211 10212 10215 10216 10230 11366 12505 12522 12523 12524 12525
+12526 18809 25304 25306 25345 400616 400618 400619 400620 400621 400622 400623
+'@
+  WARLOCK = @'
+172 348 686 689 695 699 705 707 709 1088 1094 1106 1454 1455 1456 1949 2941 5676 5740 6219 6222 6223
+7641 7648 7651 11659 11660 11661 11665 11667 11668 11671 11672 11677 11678 11683 11684 11687 11688
+11689 11699 11700 17877 17919 17920 17921 17922 17923 18265 18867 18868 18869 18870 18871 18879
+18880 18881 25307 25309 25311 403677 403685 403686 403687 403688 403689
+'@
+  DRUID = @'
+769 774 779 780 1058 1079 1082 1430 1822 1823 1824 2090 2091 2912 3029 3627 5176 5177 5178 5179 5180
+5185 5186 5187 5188 5189 5201 5221 6778 6780 6800 6807 6808 6809 8903 8905 8910 8921 8924 8925 8926
+8927 8928 8929 8936 8938 8939 8940 8941 8949 8950 8951 8972 8992 9492 9493 9745 9750 9752 9754 9758
+9829 9830 9833 9834 9835 9839 9840 9841 9849 9850 9856 9857 9858 9875 9876 9880 9881 9888 9889 9894
+9896 9904 9908 9912 22568 22827 22828 22829 25297 25298 25299 31018 411128 414644 414647 1235826
+1235827 1328616 1328617 1328618
+'@
+}
+$ClassWords = 'WARRIOR|PALADIN|HUNTER|ROGUE|PRIEST|SHAMAN|MAGE|WARLOCK|DRUID|OTHER'
+$BlowFields = 'hits', 'critical', 'glancing', 'crushing', 'missed', 'dodged', 'parried', 'blocked whole', 'resisted whole', 'absorbed whole',
+  'other misses', 'damage of hits', 'smallest hit', 'largest hit', 'damage of criticals', 'smallest critical', 'largest critical',
+  'hits before armor', 'criticals before armor', 'overkill', 'partly blocked', 'amount blocked', 'amount resisted', 'amount absorbed'
+$Misses = @{ MISS = 4; DODGE = 5; PARRY = 6; BLOCK = 7; RESIST = 8; ABSORB = 9 }   # any other word: 10
+# the events that are counted: what each is, and which kind of blow (0 plain, 1 over time, 2 ranged, 3 a shield that hurts)
+$LogEvents = @{
+  SWING_DAMAGE = 1, 0; SWING_DAMAGE_LANDED = 2, 0; SWING_MISSED = 3, 0
+  SPELL_DAMAGE = 4, 0; SPELL_PERIODIC_DAMAGE = 4, 1; RANGE_DAMAGE = 4, 2; DAMAGE_SHIELD = 4, 3
+  SPELL_MISSED = 5, 0; SPELL_PERIODIC_MISSED = 5, 1; RANGE_MISSED = 5, 2; DAMAGE_SHIELD_MISSED = 5, 3
+  SPELL_HEAL = 6, 0; SPELL_PERIODIC_HEAL = 6, 1; SPELL_CAST_SUCCESS = 7, 0; UNIT_DIED = 8, 0
+}
+
+# One line of the log. Groups 1-7: the time. 8: the event. 9 and 11: the ids of who did it and to whom, 10 and 12:
+# their flags. 13: what follows. 14: the place, when the line says that the place changed. The names stand between
+# quotes and are in no group. "our" is set when either side is the player or the group (the last figure of the flags
+# is 1 for one's own, 2 for the party, 4 for the raid, 8 for anybody else): lines without it are passed over here.
+$aName = '(?:nil|"[^\r\n]*?")'
+$aFlag = '[0-9a-f]*(?:(?<our>[1-7])|[089a-f])),0x[0-9a-f]+'
+$LogLine = '^(?:(\d{1,2})/(\d{1,2})/(\d{4}) (\d\d):(\d\d):(\d\d)\.(\d{3})[^ \r\n]*  (?:(?<8>' +
+  (@($LogEvents.Keys | Where-Object { $_ -ne 'UNIT_DIED' } | Sort-Object) -join '|') + ')|(?<our>(?<8>UNIT_DIED)))' +
+  ',(?<9>[0-9A-Za-z-]+),' + $aName + ',0x(?<10>' + $aFlag + ',(?<11>[0-9A-Za-z-]+),' + $aName + ',0x(?<12>' + $aFlag +
+  '(?(our)|(?!)),?(?<13>[^\r\n]*)|[^ \r\n]+ [^ \r\n]+  ZONE_CHANGE,(?<14>\d{1,5}),)'
+
+function Short-Hash([byte[]]$bytes) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash($bytes), 0, 6).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+}
+
+# What is counted while logs are read. It lives in memory only.
+function New-Count {
+  $o = [System.Text.RegularExpressions.RegexOptions]
+  $c = @{
+    line = New-Object regex($LogLine, ($o::Multiline -bor $o::Compiled -bor $o::CultureInvariant))
+    spell = New-Object regex('^(\d{1,8}),"[^\r\n]*?",0x-?[0-9a-f]+(?:,(.*))?$', ($o::Compiled -bor $o::CultureInvariant))
+    classOf = @{}; sides = @{}; kinds = @{}; levels = @{}; ourFoes = @{}; casts = @{}
+    parts = [ordered]@{}; part = $null; key = ''
+    me = ''; place = '-'; day = ''; dayAt = 0; advanced = $true; blow = 'SWING_DAMAGE_LANDED'
+    from = -1; to = 0; mine = $false; others = $false; before = -1; blows = 0
+  }
+  foreach ($w in $ClassSpells.Keys) { foreach ($id in ($ClassSpells[$w] -split '\s+')) { if ($id) { $c.classOf[$id] = $w } } }
+  return $c
+}
+
+# Who a unit is, by its flags: 1 me, 2 my pet or totem, 3 a player of the group, 4 one of their pets, 5 a creature
+# that is no friend, 0 anybody else (strangers, and anyone who fights against us, a charmed friend too).
+function Side-Of([string]$flags) {
+  $f = [Convert]::ToInt32($flags, 16)
+  $near = $f -band 15
+  if ($near -ge 1 -and $near -le 7) {
+    if (-not ($f -band 0x10)) { return 0 }
+    if ($f -band 0x400) { if ($near -eq 1) { return 1 } else { return 3 } }
+    if ($f -band 0x3800) { if ($near -eq 1) { return 2 } else { return 4 } }
+    return 0
+  }
+  if (($f -band 0x800) -and -not ($f -band 0x10)) { return 5 }
+  return 0
+}
+
+# A creature's kind (the sixth part of its id), '' for anything that is no creature.
+function Kind-Of([string]$id) {
+  if ($id -match '^(?:Creature|Vehicle)-\d+-\d+-\d+-\d+-(\d{1,7})-') { return $Matches[1] }
+  return ''
+}
+
+# The day and the place a line belongs to: everything is counted apart for each.
+function Set-Part($c) {
+  $c.key = $c.day + '|' + $c.place + '|' + $c.me
+  if (-not $c.parts.Contains($c.key)) {
+    $c.parts[$c.key] = @{ day = $c.day; place = $c.place; me = $c.me; blows = @{}; casts = @{}; heals = @{}; foes = @{}; group = @{}
+      fights = (New-Object 'double[]' 8); self = (New-Object 'long[]' 7) }
+  }
+  $c.part = $c.parts[$c.key]
+}
+
+function End-Fight($c) {
+  if ($c.from -ge 0 -and $c.mine) {
+    $f = $c.part.fights
+    $long = $c.to - $c.from
+    if ($c.others) { $f[2]++; $f[3] += $long } else { $f[0]++; $f[1] += $long }
+    if ($long -gt $f[4]) { $f[4] = $long }
+    if ($c.before -ge 0 -and $c.from -ge $c.before -and $c.from - $c.before -le $MaxRest) { $f[5]++; $f[6] += $c.from - $c.before }
+    $c.before = $c.to
+  }
+  $c.from = -1; $c.mine = $false; $c.others = $false
+}
+
+# One blow that landed, or a critical one ($t: the line's numbers, the amount at $o).
+function Add-Hit([long[]]$r, $t, [int]$o) {
+  $n = [long]$t[$o]; $over = [long]$t[$o + 2]; $resisted = [long]$t[$o + 4]; $blocked = [long]$t[$o + 5]; $absorbed = [long]$t[$o + 6]
+  $glancing = $t[$o + 8] -eq '1'; $crushing = $t[$o + 9] -eq '1'
+  if ($t[$o + 7] -eq '1') { $r[1]++; $i = 14; $r[18] += [long]$t[$o + 1] } else { $r[0]++; $i = 11; $r[17] += [long]$t[$o + 1] }
+  $r[$i] += $n
+  if ($glancing) { $r[2]++ }
+  if ($crushing) { $r[3]++ }
+  if ($over -gt 0) { $r[19] += $over }
+  if ($blocked -gt 0) { $r[20]++; $r[21] += $blocked }
+  if ($resisted -gt 0) { $r[22] += $resisted }
+  if ($absorbed -gt 0) { $r[23] += $absorbed }
+  # the smallest and the largest are of plain blows only: nothing taken off, no glancing or crushing one
+  if (-not ($glancing -or $crushing -or $blocked -gt 0 -or $resisted -gt 0 -or $absorbed -gt 0)) {
+    if ($r[$i + 1] -eq 0 -or $n -lt $r[$i + 1]) { $r[$i + 1] = $n }
+    if ($n -gt $r[$i + 2]) { $r[$i + 2] = $n }
+  }
+}
+
+# Counts the whole lines in one piece of a log.
+function Count-Lines($c, [string]$text) {
+  $m = $c.line.Match($text)
+  while ($m.Success) {
+    try { Count-Line $c $m.Groups } catch { }   # a line that is not as it should be is passed over
+    $m = $m.NextMatch()
+  }
+}
+
+function Count-Line($c, $g) {
+  if ($g[14].Success) {   # another continent or dungeon
+    if ($g[14].Value -ne $c.place) { End-Fight $c; $c.before = -1; $c.place = $g[14].Value; $c.key = ''; $c.levels.Clear(); $c.ourFoes.Clear() }
+    return
+  }
+  $event = $LogEvents[$g[8].Value]
+  $what = $event[0]
+  $from = $g[9].Value; $to = $g[11].Value
+  $a = $c.sides[$g[10].Value]
+  if ($null -eq $a) { $a = Side-Of $g[10].Value; $c.sides[$g[10].Value] = $a }
+  $b = $c.sides[$g[12].Value]
+  if ($null -eq $b) { $b = Side-Of $g[12].Value; $c.sides[$g[12].Value] = $b }
+  if ($what -eq 7 -and ($a -lt 1 -or $a -gt 4)) { return }   # somebody else's spell on one of us
+  # a swing's first line is only looked at for the creature's level when the second one is what counts
+  if ($what -eq 1 -and $c.blow -ne 'SWING_DAMAGE' -and ($a -ne 5 -or $c.levels.ContainsKey($from))) { return }
+
+  # ---- when, where and whose
+  $day = $g[3].Value + $g[1].Value.PadLeft(2, '0') + $g[2].Value.PadLeft(2, '0')
+  if ($day -ne $c.day) {
+    $c.dayAt = 86400 * (New-Object DateTime ([int]$g[3].Value), ([int]$g[1].Value), ([int]$g[2].Value)).Subtract($epoch.Date).TotalDays
+    $c.day = $day; $c.key = ''
+  }
+  $me = ''
+  if ($a -eq 1) { $me = $from } elseif ($b -eq 1) { $me = $to }
+  if ($me -ne '' -and $me -ne $c.me) {
+    $new = $c.day + '|' + $c.place + '|' + $me
+    if ($c.me -eq '' -and $c.key -ne '' -and -not $c.parts.Contains($new)) {   # the first line that says who "me" is
+      $c.parts[$new] = $c.part; $c.part.me = $me
+      $c.parts.Remove($c.key); $c.key = $new
+    } else { End-Fight $c; $c.before = -1; $c.key = '' }
+    $c.me = $me
+  }
+  if ($c.key -eq '') { Set-Part $c }
+  $part = $c.part
+
+  if ($what -eq 8) {
+    if ($c.ourFoes.ContainsKey($to)) { $c.ourFoes[$to][0]++; $c.ourFoes.Remove($to) }
+    elseif ($b -eq 1) { $part.self[6]++ }
+    elseif ($b -eq 3 -and $part.group.ContainsKey($to)) { $part.group[$to][6]++ }
+    return
+  }
+
+  # ---- the numbers of the line. With the game's "advanced" logging on, 19 fields about one of the two stand first.
+  $rest = $g[13].Value
+  $spell = '0'
+  if ($what -gt 3) {
+    $s = $c.spell.Match($rest)
+    if (-not $s.Success) { return }
+    $spell = $s.Groups[1].Value
+    $rest = $s.Groups[2].Value
+  }
+  $t = $rest.Split(',')
+  $o = 0
+  if ($t.Length -ge 19 -and $what -ne 3 -and $what -ne 5) {
+    $o = 19
+    $level = [Math]::Max(0, [int]$t[18])
+    if ($t[0] -eq $c.me) {   # one's own attack power, spell power, armor, health and item level
+      if ($what -ne 1) {
+        $self = $part.self
+        $self[0]++; $self[1] += [long]$t[4]; $self[2] += [long]$t[5]; $self[3] += [long]$t[6]
+        if ([long]$t[3] -gt $self[4]) { $self[4] = [long]$t[3] }
+        if ($level -gt $self[5]) { $self[5] = $level }
+      }
+    } elseif (($a -eq 5 -and $t[0] -eq $from) -or ($b -eq 5 -and $t[0] -eq $to)) {
+      $c.levels[$t[0]] = $level
+      $kind = $c.kinds[$t[0]]
+      if ($null -eq $kind) { $kind = Kind-Of $t[0]; $c.kinds[$t[0]] = $kind }
+      if ($kind -ne '') {
+        $k = $kind + '.' + $level
+        $foe = $part.foes[$k]
+        if ($null -eq $foe) { $foe = New-Object 'long[]' 4; $part.foes[$k] = $foe }
+        if ([long]$t[3] -gt $foe[1]) { $foe[1] = [long]$t[3] }
+        if ([long]$t[6] -gt $foe[2]) { $foe[2] = [long]$t[6] }
+        $foe[3] = [long]$t[10].Split('|')[0]
+        if (($a -ge 1 -and $a -le 4) -and -not $c.ourFoes.ContainsKey($t[0])) { $c.ourFoes[$t[0]] = $foe }
+      }
+    }
+  }
+
+  # ---- casts and healing
+  if ($what -eq 7) {
+    if ($a -le 2) { $k = [string]($a - 1) + '.' + $spell; $part.casts[$k] = 1 + $part.casts[$k] }
+    if ($a -eq 1 -or $a -eq 3) {
+      $w = $c.classOf[$spell]
+      if ($w) {
+        if (-not $c.casts.ContainsKey($from)) { $c.casts[$from] = @{} }
+        $c.casts[$from][$w] = 1 + $c.casts[$from][$w]
+      }
+    }
+    return
+  }
+  if ($what -eq 6) {
+    if ($t.Length -ne $o + 5) { return }
+    $n = [long]$t[$o]; $over = [long]$t[$o + 2]
+    if ($a -eq 1 -or $a -eq 2) {
+      $k = [string]($a - 1) + '.' + $spell + '.' + $event[1]
+      $r = $part.heals[$k]
+      if ($null -eq $r) { $r = New-Object 'long[]' 6; $part.heals[$k] = $r }
+      if ($t[$o + 4] -eq '1') { $r[1]++ } else {
+        $r[0]++
+        if ($r[4] -eq 0 -or $n -lt $r[4]) { $r[4] = $n }
+        if ($n -gt $r[5]) { $r[5] = $n }
+      }
+      $r[2] += $n; $r[3] += $over
+    } elseif ($a -ge 3 -and $a -le 4) { (Group-Row $part $from $a)[4] += $n - $over }
+    return
+  }
+
+  # ---- a blow: ours at a creature that is no friend, or its at one of us
+  $dealt = $a -ge 1 -and $a -le 4 -and $b -eq 5
+  if (-not $dealt -and -not ($a -eq 5 -and $b -ge 1 -and $b -le 4)) { return }
+  if ($what -le 2 -and $g[8].Value -ne $c.blow) { return }   # each swing stands in the log twice
+  $foeId = $from
+  if ($dealt) { $foeId = $to }
+  $kind = $c.kinds[$foeId]
+  if ($null -eq $kind) { $kind = Kind-Of $foeId; $c.kinds[$foeId] = $kind }
+  if ($kind -eq '') { return }
+  $level = 0 + $c.levels[$foeId]
+  $missed = -1
+  $hand = $event[1]
+  if ($what -eq 3 -or $what -eq 5) {
+    $missed = $Misses[$t[0]]
+    if ($null -eq $missed) { $missed = 10 }
+    if ($what -eq 3 -and $t.Length -gt 1 -and $t[1] -eq '1') { $hand = 4 }   # the off hand: the log says so for misses only
+  } elseif ($t.Length -ne $o + 10 + [int]($what -eq 4) -or $t[$o] -notmatch '^\d{1,9}$') { return }
+
+  $at = $c.dayAt + 3600 * [int]$g[4].Value + 60 * [int]$g[5].Value + [int]$g[6].Value + [int]$g[7].Value / 1000
+  if ($c.from -ge 0 -and ($at - $c.to -gt $Pause -or $at -lt $c.to - 1)) { End-Fight $c }
+  if ($c.from -lt 0) { $c.from = $at }
+  $c.to = $at
+
+  if ($dealt -and $missed -lt 0 -and -not $c.ourFoes.ContainsKey($foeId)) {   # only in a log without the 19 fields
+    $k = $kind + '.' + $level
+    if ($null -eq $part.foes[$k]) { $part.foes[$k] = New-Object 'long[]' 4 }
+    $c.ourFoes[$foeId] = $part.foes[$k]
+  }
+  $row = $null
+  if ($dealt) { if ($a -le 2) { $row = 'M.' + ($a - 1) + '.' + $spell + '.' + $hand + '.' + $level } }
+  elseif ($b -eq 1) { $row = 'T.' + $kind + '.' + $level + '.' + $spell + '.' + $hand }
+  if (($dealt -and $a -le 2) -or (-not $dealt -and $b -le 2)) { $c.mine = $true; $c.blows++ } else { $c.others = $true }
+  if ($row) {
+    $r = $part.blows[$row]
+    if ($null -eq $r) { $r = New-Object 'long[]' 24; $part.blows[$row] = $r }
+    if ($missed -ge 0) {
+      $r[$missed]++
+      if ($missed -eq 9 -and $t.Length -gt 2) { $r[23] += [long]$t[2] }
+    } else { Add-Hit $r $t $o }
+  }
+  if ($dealt -and $a -ge 3) {
+    $r = Group-Row $part $from $a
+    if ($missed -ge 0) { $r[3]++ } else {
+      $r[0] += [long]$t[$o]
+      if ($t[$o + 7] -eq '1') { $r[2]++ } else { $r[1]++ }
+    }
+  } elseif (-not $dealt -and $b -eq 3 -and $missed -lt 0) { (Group-Row $part $to $b)[5] += [long]$t[$o] }
+}
+
+# The sums of one other player (all pets of others together), held apart in memory until the class is known.
+function Group-Row($part, [string]$id, [int]$side) {
+  if ($side -eq 4) { $id = 'PET' }
+  if (-not $part.group.ContainsKey($id)) { $part.group[$id] = New-Object 'long[]' 7 }
+  return , $part.group[$id]
+}
+
+function Class-Of($c, [string]$id) {
+  if ($id -eq 'PET') { return 'PET' }
+  $seen = $c.casts[$id]
+  if ($null -eq $seen -or $seen.Count -ne 1) { return 'OTHER' }
+  foreach ($w in $seen.Keys) { if ($seen[$w] -ge 3) { return $w } }
+  return 'OTHER'
+}
+
+# Reads one log from where the last run stopped, a piece at a time, and says how far it got: always the end of a
+# whole line. The game may be writing to it.
+function Read-Log($c, [string]$path, [long]$at, [long]$most) {
+  $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+  $f = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+  try {
+    $f.Position = $at
+    $end = $at + $most
+    $piece = New-Object 'byte[]' $LogBlock
+    $have = 0
+    while ($at -lt $end) {
+      $n = $f.Read($piece, $have, $piece.Length - $have)
+      if ($n -le 0) { break }
+      $have += $n
+      $last = [Array]::LastIndexOf($piece, [byte]10, $have - 1)
+      if ($last -lt 0) {
+        if ($have -eq $piece.Length) { $at += $have; $have = 0 }   # no log has a line this long
+        continue
+      }
+      Count-Lines $c ([System.Text.Encoding]::UTF8.GetString($piece, 0, $last + 1))
+      $at += $last + 1
+      $have -= $last + 1
+      [Buffer]::BlockCopy($piece, $last + 1, $piece, 0, $have)
+    }
+  } finally { $f.Close() }
+  End-Fight $c
+  $c.before = -1
+  return $at
+}
+
+# ---- the record: "JLG1.c0bba7.<checksum>.<length>.<rows>". The form takes nothing that doesn't begin like one of the
+# guide's own codes, so this does; "c0bba7" stands where a code has its install id, and says that these are combat
+# numbers. No guide code has a point in its last part, so whoever reads only those passes over this.
+# Rows are joined with "_", the fields of a row with ".": letters a web form takes as they are.
+#   P part, of how many, this program's version (120 is 1.2.0), the log's version
+#   D day, place (0 and 1 are the continents, else the dungeon's number), class of the player
+#   F fights alone, their seconds, fights with others, their seconds, the longest, rests, their seconds, other players
+#   A samples, attack power, spell power, armor (sums over the samples), most health, item level, deaths
+#   C 0 self or 1 pet, spell, casts
+#   M 0 self or 1 pet, spell (0 a swing), kind of blow, level of the creature, then the 24 fields in $BlowFields
+#   T creature, its level, spell (0 a swing), kind of blow, then the same 24 fields
+#   H 0 self or 1 pet, spell, kind (1 over time), heals, criticals, amount, too much, smallest, largest heal
+#   N creature, its level, killed, most health, most armor, what it runs on (0 mana, 1 rage)
+#   O class (or PET, or OTHER), players, damage, hits, criticals, misses, healing, damage taken, deaths
+$CombatMark = 'JLG1.c0bba7.'
+$num = '\.\d{1,12}'
+$NumberRow = '(?:' +
+  "D\.20\d{6}\.(?:-|\d{1,5})\.(?:$ClassWords)|F(?:$num){8}|A(?:$num){7}|C\.[01]\.\d{1,8}$num|M\.[01]\.\d{1,8}\.[0-4]\.\d{1,3}(?:$num){24}|" +
+  "T\.\d{1,7}\.\d{1,3}\.\d{1,8}\.[0-4](?:$num){24}|H\.[01]\.\d{1,8}\.[01](?:$num){6}|N\.\d{1,7}\.\d{1,3}(?:$num){4}|O\.(?:$ClassWords|PET)(?:$num){8})"
+$NumberRows = '^P\.\d{1,3}\.\d{1,3}\.\d{1,5}\.\d{1,3}(?:_' + $NumberRow + ')+$'
+
+function Check-Sum([string]$text) {   # the one the guide's own codes carry
+  $h = 5381
+  foreach ($b in [System.Text.Encoding]::ASCII.GetBytes($text)) { $h = ($h * 33 + $b) % 16777213 }
+  return ([int]$h).ToString('x6')
+}
+
+# The last look at a record: true only when every bit of it is one of the rows above.
+function Test-Numbers([string]$code) {
+  if (-not $code.StartsWith($CombatMark, [System.StringComparison]::Ordinal) -or $code.Length -gt $MaxCode) { return $false }
+  $p = $code.Split([char[]]'.', 5)
+  if ($p.Length -ne 5) { return $false }
+  return $p[4] -cmatch $NumberRows -and $p[4] -notmatch '\n' -and $p[3] -ceq [string]$p[4].Length -and $p[2] -ceq (Check-Sum $p[4])
+}
+
+# The records for what was counted: none, one, or several when one would be too long for the form.
+function Make-Records($c) {
+  $pieces = New-Object System.Collections.ArrayList
+  $piece = New-Object System.Text.StringBuilder
+  foreach ($key in @($c.parts.Keys)) {
+    $part = $c.parts[$key]
+    if ($part.me -eq '' -or ($part.fights[0] + $part.fights[2]) -eq 0) { continue }   # nothing of one's own in it
+    $head = '_D.' + $part.day + '.' + $part.place + '.' + (Class-Of $c $part.me)
+    $others = @{}
+    $people = 0
+    foreach ($id in @($part.group.Keys)) {
+      $w = Class-Of $c $id
+      if (-not $others.ContainsKey($w)) { $others[$w] = New-Object 'long[]' 8 }
+      if ($w -ne 'PET') { $others[$w][0]++; $people++ }
+      for ($i = 0; $i -lt 7; $i++) { $others[$w][$i + 1] += $part.group[$id][$i] }
+    }
+    $part.fights[7] = $people
+    $rows = New-Object System.Collections.ArrayList
+    [void]$rows.Add('F.' + (@($part.fights | ForEach-Object { [long][Math]::Round($_) }) -join '.'))
+    [void]$rows.Add('A.' + ($part.self -join '.'))
+    foreach ($k in ($part.casts.Keys | Sort-Object)) { [void]$rows.Add('C.' + $k + '.' + $part.casts[$k]) }
+    foreach ($k in ($part.blows.Keys | Sort-Object)) { [void]$rows.Add($k + '.' + ($part.blows[$k] -join '.')) }
+    foreach ($k in ($part.heals.Keys | Sort-Object)) { [void]$rows.Add('H.' + $k + '.' + ($part.heals[$k] -join '.')) }
+    foreach ($k in ($part.foes.Keys | Sort-Object)) { [void]$rows.Add('N.' + $k + '.' + ($part.foes[$k] -join '.')) }
+    foreach ($k in ($others.Keys | Sort-Object)) { [void]$rows.Add('O.' + $k + '.' + ($others[$k] -join '.')) }
+    if ($piece.Length -gt 0 -and $piece.Length + $head.Length -gt $MaxRecord - 400) { [void]$pieces.Add($piece.ToString()); [void]$piece.Clear() }
+    [void]$piece.Append($head)
+    foreach ($r in $rows) {
+      if ($r -cnotmatch ('^' + $NumberRow + '$')) { continue }   # a number that cannot be (below nothing, say): without that row
+      if ($piece.Length + $r.Length -gt $MaxRecord - 100) { [void]$pieces.Add($piece.ToString()); [void]$piece.Clear(); [void]$piece.Append($head) }
+      [void]$piece.Append('_').Append($r)
+    }
+  }
+  if ($piece.Length -gt 0) { [void]$pieces.Add($piece.ToString()) }
+  $out = @()
+  for ($i = 0; $i -lt $pieces.Count; $i++) {
+    $body = 'P.' + ($i + 1) + '.' + $pieces.Count + '.' + $Version.Replace('.', '') + '.' + $LogVersion + $pieces[$i]
+    $out += $CombatMark + (Check-Sum $body) + '.' + $body.Length + '.' + $body
+  }
+  return $out
+}
+
+# The logs with something new in them, oldest first. "combat.log.<sign>" holds how far a log was read, its size and
+# time then, and the place its last line was in. The sign is made from the log's first line (the moment it was begun
+# and the game's version), so a new log under an old name is a new one, and a copy of a log is the same one.
+function Find-Logs($state) {
+  $found = @{}
+  $script:LogsSeen = 0; $script:LogsUnknown = 0; $script:LogsPlain = 0
+  foreach ($game in $script:Games) {
+    try { $files = [System.IO.Directory]::GetFiles((Join $game.path 'Logs'), 'WoWCombatLog*.txt') } catch { continue }
+    foreach ($path in $files) {
+      try {
+        $i = New-Object System.IO.FileInfo($path)
+        if ($i.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-$LogDays)) { continue }
+        $f = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+          ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        try { $top = New-Object 'byte[]' 400; $n = $f.Read($top, 0, 400); $size = $f.Length } finally { $f.Close() }
+      } catch { continue }
+      $first = [System.Text.Encoding]::ASCII.GetString($top, 0, $n)
+      $end = $first.IndexOf("`n")
+      if ($end -lt 0 -or $first.Substring(0, $end) -notmatch 'COMBAT_LOG_VERSION,(\d+),ADVANCED_LOG_ENABLED,(\d),BUILD_VERSION,[\d.]+,PROJECT_ID,(\d+)\s*$') { continue }
+      $version = $Matches[1]; $advanced = $Matches[2]
+      if ($Matches[3] -ne $LogProject) { continue }   # another version of the game
+      $script:LogsSeen++
+      if ($version -ne $LogVersion) { $script:LogsUnknown++; continue }
+      $sign = Short-Hash ([System.Text.Encoding]::ASCII.GetBytes($first.Substring(0, $end)))
+      $was = @(([string]$state['combat.log.' + $sign]).Split(' ')) + @('', '', '', '')
+      $from = [long]('0' + $was[0])
+      $place = $was[3]
+      if ($place -notmatch '^\d{1,5}$') { $place = '-' }
+      if ($size -lt $from) { $from = 0; $place = '-' }   # shorter than it was: begun anew
+      $time = $i.LastWriteTimeUtc.Ticks
+      if ($from -gt 0 -and $was[1] -eq [string]$size -and $was[2] -eq [string]$time) { continue }
+      if ($size -le $from) { continue }
+      if ($found.ContainsKey($sign) -and $found[$sign].size -ge $size) { continue }   # the same log in two places: the longer one
+      $found[$sign] = @{ sign = $sign; path = $path; from = $from; size = $size; time = $time; place = $place; advanced = $advanced -eq '1' }
+      if ($advanced -ne '1') { $script:LogsPlain++ }
+    }
+  }
+  return , @($found.Values | Sort-Object { $_.time })
+}
+
+function Waiting-Records($state) { return , @($state.Keys | Where-Object { $_ -like 'combat.todo.*' } | Sort-Object) }
+
+# Reads what is new and keeps the records in the state file, together with how far each log was read: from then on
+# nothing is counted twice, and nothing is lost when a send fails.
+function Count-Logs($state, $logs) {
+  $c = New-Count
+  $left = $LogBudget
+  $watch = [System.Diagnostics.Stopwatch]::StartNew()
+  $read = 0
+  foreach ($l in $logs) {
+    if ($left -le 0) { break }
+    if ($l.size - $l.from -gt 20MB) { Say ('Reading your combat log (' + [Math]::Round(($l.size - $l.from) / 1MB) + ' MB). This can take a minute.') }
+    $c.me = ''; $c.place = $l.place; $c.key = ''; $c.day = ''
+    $c.levels.Clear(); $c.ourFoes.Clear()
+    $c.blow = 'SWING_DAMAGE'
+    if ($l.advanced) { $c.blow = 'SWING_DAMAGE_LANDED' }
+    try { $at = Read-Log $c $l.path $l.from $left } catch { continue }
+    $left -= $at - $l.from
+    $read += $at - $l.from
+    $state['combat.log.' + $l.sign] = [string]$at + ' ' + $l.size + ' ' + $l.time + ' ' + $c.place
+  }
+  $n = 0
+  foreach ($k in (Waiting-Records $state)) { $n = [int]$k.Substring(12) }
+  foreach ($code in @(Make-Records $c)) {
+    if (-not (Test-Numbers $code)) { throw 'the numbers did not pass the last look, so nothing of them is kept or sent' }
+    $n++
+    $state['combat.todo.' + $n.ToString('0000')] = $code
+  }
+  foreach ($k in @($state.Keys | Where-Object { $_ -like 'combat.log.*' })) {   # what is known of logs long gone
+    $t = @(([string]$state[$k]).Split(' ')) + @('', '')
+    if ([long]('0' + $t[2]) -lt [DateTime]::UtcNow.AddDays(-3 * $LogDays).Ticks) { $state.Remove($k) }
+  }
+  Write-State $statePath $state
+  Say ('Combat log: ' + [Math]::Round($read / 1MB, 1).ToString($English) + ' MB read in ' + [Math]::Round($watch.Elapsed.TotalSeconds) + ' s, ' + $c.blows + ' blows of yours counted.')
+}
+
+# What was sent, in words, beside this program. It is made from the very text that was sent.
+function Show-Numbers($codes) {
+  $L = New-Object System.Collections.ArrayList
+  [void]$L.Add('Combat numbers last sent by "Send my data", ' + [DateTime]::Now.ToString('d MMM yyyy, HH:mm', $English) + '. This is all of it.')
+  [void]$L.Add('Spells, creatures and dungeons are numbers here, as they are in what is sent. Wowhead knows them by the same numbers.')
+  foreach ($code in $codes) {
+    foreach ($r in $code.Split([char[]]'.', 5)[4].Split('_')) {
+      $f = $r.Split('.')
+      if ($f[0] -eq 'M' -or $f[0] -eq 'T') {
+        $spell = $f[2]; $hand = $f[3]
+        if ($f[0] -eq 'T') { $spell = $f[3]; $hand = $f[4] }
+        $way = 'spell ' + $spell
+        if ($spell -eq '0') { $way = 'swings' }
+        $way += @('', ' (over time)', ' (ranged)', ' (shield)', ' (off hand)')[[int]$hand]
+        if ($f[0] -eq 'M') { $line = @('You: ', 'Your pet or totem: ')[[int]$f[1]] + $way + ' at level ' + $f[4] } else { $line = 'At you: creature ' + $f[1] + ', level ' + $f[2] + ', ' + $way }
+        $said = @()
+        for ($i = 0; $i -lt 24; $i++) { if ($f[$i + 5] -ne '0') { $said += $BlowFields[$i] + ' ' + $f[$i + 5] } }
+        [void]$L.Add('  ' + $line + ': ' + ($said -join ', '))
+      }
+      elseif ($f[0] -eq 'P') { [void]$L.Add(''); [void]$L.Add('Part ' + $f[1] + ' of ' + $f[2] + ' (program ' + $f[3] + ', kind of log ' + $f[4] + ')') }
+      elseif ($f[0] -eq 'D') { [void]$L.Add('Day ' + $f[1] + ', place ' + $f[2] + ', you are: ' + $f[3]) }
+      elseif ($f[0] -eq 'F') { [void]$L.Add('  Fights alone ' + $f[1] + ' (' + $f[2] + ' s), with others ' + $f[3] + ' (' + $f[4] + ' s), longest ' + $f[5] + ' s, rests ' + $f[6] + ' (' + $f[7] + ' s), others in the group ' + $f[8]) }
+      elseif ($f[0] -eq 'A') { [void]$L.Add('  Yourself, sums over ' + $f[1] + ' looks: attack power ' + $f[2] + ', spell power ' + $f[3] + ', armor ' + $f[4] + '; most health ' + $f[5] + ', item level ' + $f[6] + ', deaths ' + $f[7]) }
+      elseif ($f[0] -eq 'C') { [void]$L.Add('  Casts of ' + @('yours', 'your pet or totem')[[int]$f[1]] + ', spell ' + $f[2] + ': ' + $f[3]) }
+      elseif ($f[0] -eq 'H') { [void]$L.Add('  Healing of ' + @('yours', 'your pet or totem')[[int]$f[1]] + ', spell ' + $f[2] + @('', ' (over time)')[[int]$f[3]] + ': heals ' + $f[4] + ', critical ' + $f[5] + ', amount ' + $f[6] + ', too much ' + $f[7] + ', smallest ' + $f[8] + ', largest ' + $f[9]) }
+      elseif ($f[0] -eq 'N') { [void]$L.Add('  Creature ' + $f[1] + ', level ' + $f[2] + ': killed ' + $f[3] + ', most health ' + $f[4] + ', most armor ' + $f[5] + ', kind of power ' + $f[6]) }
+      elseif ($f[0] -eq 'O') { [void]$L.Add('  Others in the group, ' + $f[1] + ': players ' + $f[2] + ', damage ' + $f[3] + ', hits ' + $f[4] + ', criticals ' + $f[5] + ', misses ' + $f[6] + ', healing ' + $f[7] + ', damage taken ' + $f[8] + ', deaths ' + $f[9]) }
+    }
+  }
+  [void]$L.Add(''); [void]$L.Add('The same, letter for letter as it was sent:')
+  foreach ($code in $codes) { [void]$L.Add($code) }
+  foreach ($dir in @($PSScriptRoot, [System.IO.Path]::GetDirectoryName($statePath))) {
+    try { [System.IO.File]::WriteAllLines((Join $dir $NumbersName), [string[]]$L); return (Join $dir $NumbersName) } catch { }
+  }
+  return ''
+}
+
+function Tell-Numbers {
+  Say ''
+  Say 'One more thing you can help with, if you like. The guide''s author also works out which talents and gear are'
+  Say 'worth it, and that needs real fights.'
+  Say 'Numbers from your combat log: damage, hits, misses, by spell and creature. No names.'
+  Say 'They are counted on this PC. The log itself is never sent, nor any line of it. With the numbers go the day, the'
+  Say 'number of the dungeon or continent, and your class; other players of your group count only as one sum for each'
+  Say 'class. They go to the same form as the quest data, so count them as public. Afterwards you find all that was'
+  Say ('sent in "' + $NumbersName + '".')
+}
+
+# Asks once. Enter alone is a no. "Automatic sending on or off" asks again.
+function Ask-Numbers($state) {
+  Tell-Numbers
+  if (Ask 'Send numbers from your combat log too?' 'n') {
+    $state['combat'] = '1'
+    Say 'Yes: numbers from your combat log are sent too. "Automatic sending on or off" stops that again.'
+  } elseif (-not $script:NoAnswer) {
+    $state['combat'] = '0'
+    foreach ($k in (Waiting-Records $state)) { $state.Remove($k) }
+    Say 'No numbers from your combat log are sent. "Automatic sending on or off" asks again, should you change your mind.'
+  }
+}
+
+# The combat numbers in a run: asks for the yes when there is something to send and nobody was asked yet, counts,
+# sends. Gives 'sent', 'waited', 'FAILED' or '' (nothing to do), with $script:CombatWhy as the words for it.
+function Do-Combat($state) {
+  $script:CombatWhy = ''
+  if ($state['combat'] -eq '0' -or ($Auto -and $state['combat'] -ne '1')) { return '' }
+  $logs = Find-Logs $state
+  if ($script:LogsUnknown -gt 0) { Say 'Your combat log is of a newer kind than this program knows. Look for a newer version of this program.' }
+  if ($state['combat'] -ne '1') {
+    if ($script:LogsSeen -eq 0) { Say $NoLog; return '' }
+    if ($logs.Count -eq 0) { return '' }
+    Ask-Numbers $state
+    Write-State $statePath $state
+    if ($state['combat'] -ne '1') { return '' }
+  }
+  $last = 0
+  [int]::TryParse([string]$state['combat.sent'], [ref]$last) | Out-Null
+  if ($Auto -and $last -gt 0 -and $last -le $now -and $now - $last -lt $AutoEvery) { return 'waited' }
+  $waiting = Waiting-Records $state
+  if ($logs.Count -gt 0 -and $waiting.Count -lt $MaxWaiting) {
+    Count-Logs $state $logs
+    $waiting = Waiting-Records $state
+  } elseif ($script:LogsSeen -eq 0 -and $waiting.Count -eq 0) { Say $NoLog }
+  if ($script:LogsPlain -gt 0) { Say 'Your log has no levels in it. Turn on "Advanced Combat Logging" in the game''s options (System, Network) for better numbers.' }
+  if (-not $script:Kept) { $script:CombatWhy = 'what was read could not be remembered'; return 'FAILED' }   # else the same would go again and again
+  if ($waiting.Count -eq 0) {
+    if ($script:LogsSeen -gt 0) { Say 'Combat numbers: nothing new to send.' }
+    return ''
+  }
+  if ($Auto) { Wait-ForInternet ([System.Uri]$url) }
+  $sent = @()
+  $result = 'sent'
+  foreach ($k in $waiting) {
+    $code = [string]$state[$k]
+    if (Test-Numbers $code) {   # looked at once more: the state file is a plain file
+      if (-not (Send-Code $url $fld $code)) { $result = 'FAILED'; $script:CombatWhy = $script:WhyKept; Say ('Combat numbers: a part was not taken (' + $script:Why + ').'); break }
+      $sent += $code
+      $state['combat.sent'] = $now
+    }
+    $state.Remove($k)
+    Write-State $statePath $state
+    if (-not $script:Kept) { break }
+  }
+  if ($sent.Count -gt 0) {
+    $shown = Show-Numbers $sent
+    Say ('Combat numbers: ' + $sent.Count + ' part(s) sent. Thank you! No names are in them; read them yourself in')
+    Say ('  ' + $shown)
+  }
+  if ($result -eq 'sent') {
+    if ($sent.Count -eq 0) { return '' }
+    $script:CombatWhy = [string]$sent.Count + ' part(s)'
+  } else { Say 'Nothing is lost: run this again later.' }
+  return $result
+}
+
 # ---------------------------------------------------------------- sending
 # Right after sign-in the internet is often not there yet: wait for it, two minutes at most. (Where the internet
 # goes through a proxy this look finds nothing and the send is tried all the same.)
@@ -373,10 +1096,10 @@ function Send-Code([string]$url, [string]$field, [string]$code) {
 # Why the Startup shortcut should not lead to this folder, or '' when it may.
 function Bad-Place {
   $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-  if (($PSScriptRoot + '\').StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) {
+  if (($script:Base + '\').StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) {
     return 'this folder is a temporary one that Windows empties'
   }
-  if (($PSScriptRoot + '\') -match '\\Interface\\AddOns\\JartinsLevelingGuide\\') {
+  if (($script:Base + '\') -match '\\Interface\\AddOns\\JartinsLevelingGuide\\') {
     return 'this folder is inside the addon''s own folder, which is replaced when the addon is updated'
   }
   return ''
@@ -399,10 +1122,10 @@ function Set-AutoStart([bool]$on) {
     if ($bad -ne '') { $script:Why = $bad + '. Move it somewhere else, your Desktop for example'; return $false }
     $shell = New-Object -ComObject WScript.Shell
     $s = $shell.CreateShortcut($lnk)
-    $s.TargetPath = (Join $PSScriptRoot $LauncherName)
+    $s.TargetPath = (Join $script:Base $LauncherName)
     $s.Arguments = '-Auto'
-    $s.WorkingDirectory = $PSScriptRoot
-    $s.WindowStyle = 7   # minimised: it shows in the taskbar for a moment, it does not hide
+    $s.WorkingDirectory = $env:SystemRoot   # never this folder: it may be on the network
+    $s.WindowStyle = 7   # minimised: it shows in the taskbar for a moment
     $s.Description = 'Sends the quest data the leveling guide collected to its author'
     $s.Save()
     return $true
@@ -415,7 +1138,7 @@ function Set-AutoStart([bool]$on) {
 # Windows marks files that came from the internet and may ask before it starts them, at every sign-in too.
 function Tell-Mark {
   $mark = $null
-  try { $mark = Get-Item -LiteralPath (Join $PSScriptRoot $LauncherName) -Stream Zone.Identifier -ErrorAction SilentlyContinue } catch { }
+  try { $mark = Get-Item -LiteralPath (Join $script:Base $LauncherName) -Stream Zone.Identifier -ErrorAction SilentlyContinue } catch { }
   if ($mark) {
     Say 'Windows may ask at each sign-in whether to run it, because it came from the internet. To stop that: right-click'
     Say '"Send my data" in this folder, choose Properties, tick Unblock, then OK.'
@@ -426,18 +1149,19 @@ function Tell-Mark {
 # with an old version of the addon, leaves one that leads nowhere, and Windows says nothing about it.
 function Repair-AutoStart($state) {
   if ($Auto -or $state['auto'] -ne '1') { return }
+  Choose-Home $state
   $lnk = Shortcut-Path
   $leads = ''
   if ([System.IO.File]::Exists($lnk)) {
     try { $leads = [string](New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath } catch { }
-    if ($leads -ieq (Join $PSScriptRoot $LauncherName)) { Tell-Idle $state; return }
+    if ($leads -ieq (Join $script:Base $LauncherName)) { Tell-Idle $state; return }
     $what = 'led to a folder that is gone'
     if ($leads -ne '' -and [System.IO.File]::Exists($leads)) { $what = 'led to another copy of this program' }
   } else {
     $what = 'was gone'
   }
   if (Set-AutoStart $true) {
-    Say ('Automatic sending is on, but its Startup shortcut ' + $what + '. Repaired: it starts this copy now.')
+    Say ('Automatic sending is on, but its Startup shortcut ' + $what + '. Repaired: it starts ' + @('this copy', 'the copy on this PC')[[int]($script:Base -ine $PSScriptRoot)] + ' now.')
     $state['autoseen'] = $now
     Tell-Mark
   } else {
@@ -451,7 +1175,7 @@ function Repair-AutoStart($state) {
 function Tell-Idle($state) {
   $seen = 0
   if (-not [int]::TryParse([string]$state['autoseen'], [ref]$seen)) { $state['autoseen'] = $now; return }
-  if ($now - $seen -lt 7 * 86400) { return }
+  if ($now - $seen -lt 7 * 86400 -or (Read-Watch)) { return }
   Say ('Automatic sending is on, but it has not run by itself since ' + (When $seen) + '. It runs when you sign in to')
   Say 'Windows; waking the PC from sleep is not enough. If you did sign in since then: open Task Manager, Startup apps, and'
   Say 'see that "Send my data" is not disabled there.'
@@ -461,15 +1185,24 @@ function Tell-Idle($state) {
 
 function Ask-AutoStart($state) {
   Say ''
-  Say 'This program can run by itself each time you sign in to Windows, and send what your last play session'
-  Say 'added. It does that with a shortcut in your Startup folder, which you can see and switch off under'
-  Say 'Startup apps in Task Manager, or with "Automatic sending on or off" in this folder.'
-  if (Ask 'Send new data each time you sign in to Windows?') {
+  Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
+  Say 'Windows on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
+  Say 'sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "Windows PowerShell".'
+  Say '"Automatic sending on or off" in this folder ends it at once.'
+  if (Ask 'Send new data by itself after you play?') {
+    Choose-Home $state
     if (Set-AutoStart $true) {
       $state['auto'] = '1'
       $state['autoseen'] = $now
+      Write-State $statePath $state   # the one that stays looks for this
       Say 'Automatic sending is on. Leave this folder where it is; if you move it, run "Send my data" once.'
       Tell-Mark
+      if (-not $testing -or $Pace -ne '') {
+        $w = Read-Watch
+        if ($w -and ($w['dir'] -ine $script:Base -or $w['version'] -ne [string](Version-In $script:Base))) { Stop-Watch | Out-Null; $w = $null }
+        if ($w -or (Start-Watch $script:Base)) { $state['watched'] = '1'; Say 'It is running now, in the background.' }
+        else { Say ('It could not be started now (' + $script:Why + '). It starts at your next sign-in to Windows.') }
+      }
     } else {
       Say ('Automatic sending stays off: no Startup shortcut was made (' + $script:Why + ').')
       $state.Remove('auto')
@@ -477,8 +1210,269 @@ function Ask-AutoStart($state) {
   } else {
     Set-AutoStart $false | Out-Null
     $state['auto'] = '0'
-    Say 'Automatic sending is off. Run "Send my data" whenever you like.'
+    Write-State $statePath $state
+    if (Stop-Watch) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
+    else { Say 'Automatic sending is off. The part in the background is still busy and ends as soon as it is done.' }
   }
+}
+
+# ---------------------------------------------------------------- automatic sending: the part that stays running
+# One small process of this same script, started at sign-in by the Startup shortcut (through -Auto) and at once when
+# automatic sending is switched on. It watches one thing: the time and size of the guide's saved file, which the game
+# writes at every /reload and at logout. When that changed and has stood still for some seconds, it starts one
+# ordinary run (-Auto -Watched), which reads the file, sends what is new (with the yes for them, the combat numbers
+# too) and ends. So nothing heavy stays in memory. After a send it waits two minutes, so that several /reloads in a
+# row become one more send; after a failed one it tries again after longer and longer pauses, an hour at most.
+# While it runs it holds "<state file>.watch" open, so there is never a second one, and that file says when it last
+# looked. It ends when automatic sending is switched off, when this program is gone, or was replaced by another
+# version (which it then starts).
+function Watch-Path { return ($statePath + '.watch') }
+
+function Watch-Bell {   # what "end now" is said with
+  return 'Local\JartinsLevelingGuide-' + (Short-Hash ([System.Text.Encoding]::UTF8.GetBytes($statePath.ToLowerInvariant())))
+}
+
+# What the running one wrote about itself, or $null when none is running.
+function Read-Watch {
+  $path = Watch-Path
+  if (-not [System.IO.File]::Exists($path)) { return $null }
+  try {   # nobody holds it: left over from a PC that went off
+    (New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Close()
+    [System.IO.File]::Delete($path)
+    return $null
+  } catch { }
+  $w = @{}
+  try { foreach ($line in (Read-Shared $path).Split("`n")) { $i = $line.IndexOf('='); if ($i -gt 0) { $w[$line.Substring(0, $i)] = $line.Substring($i + 1).Trim() } } } catch { }
+  return $w
+}
+
+function Quoted([string]$text) { return '"' + $text.TrimEnd('\') + '"' }
+
+# How this script is started again. (In a test the test's own arguments go along.)
+function Own-Arguments([string]$dir, [string]$rest) {
+  $a = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (Quoted (Join $dir 'upload.ps1')) + ' ' + $rest
+  if ($testing) {
+    if ($Endpoint -ne '') { $a += ' -Endpoint ' + (Quoted $Endpoint) + ' -Field ' + (Quoted $Field) }
+    if ($Look -ne '') { $a += ' -Look ' + (Quoted $Look) }
+    $a += ' -State ' + (Quoted $script:State) + ' -StartupDir ' + (Quoted $StartupDir) + ' -Wait ' + $Wait + ' -Pace ' + $Pace
+  }
+  return $a
+}
+
+function Own-PowerShell { return (Join $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') }
+
+function Launch-Watch([string]$dir) {
+  Start-Process -FilePath (Own-PowerShell) -ArgumentList (Own-Arguments $dir '-Watch') -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
+}
+
+# Starts the one that stays. True when it runs a moment later.
+function Start-Watch([string]$dir) {
+  if ($testing -and $Pace -eq '') { return $false }   # a test that did not ask for it gets none
+  try { Launch-Watch $dir } catch { $script:Why = 'Windows says: ' + $_.Exception.Message; return $false }
+  for ($i = 0; $i -lt 80; $i++) {
+    Start-Sleep -Milliseconds 250
+    $w = Read-Watch
+    if ($w -and $w['looked']) { return $true }
+  }
+  $script:Why = 'it did not start'
+  return $false
+}
+
+# Ends it, and waits until it has ended. It finishes a send it is in the middle of.
+function Stop-Watch {
+  if (-not (Read-Watch)) { return $true }
+  try { $bell = [System.Threading.EventWaitHandle]::OpenExisting((Watch-Bell)); $bell.Set() | Out-Null; $bell.Close() } catch { }
+  for ($i = 0; $i -lt 80; $i++) {
+    if (-not (Read-Watch)) { return $true }
+    Start-Sleep -Milliseconds 250
+  }
+  return $false
+}
+
+function File-Sign([string]$path) {   # time and size; '' when it cannot be seen
+  try { $i = New-Object System.IO.FileInfo($path); if ($i.Exists) { return [string]$i.LastWriteTimeUtc.Ticks + ' ' + $i.Length } } catch { }
+  return ''
+}
+
+function Sign-Of($files) {
+  $all = @($files | Sort-Object | ForEach-Object { $_ + ' ' + (File-Sign $_) }) -join '|'
+  if ($all -eq '') { return '' }
+  return Short-Hash ([System.Text.Encoding]::UTF8.GetBytes($all))
+}
+
+function Last-Sent($state) {   # when anything was last sent from this PC, 0 for never
+  $last = 0
+  foreach ($k in $state.Keys) {
+    if ($k -like 'sent.*' -or $k -eq 'combat.sent') {
+      $t = 0
+      $words = ([string]$state[$k]).Split(' ')
+      if ([int]::TryParse($words[[Math]::Min(1, $words.Length - 1)], [ref]$t) -and $t -gt $last) { $last = $t }
+    }
+  }
+  return $last
+}
+
+function Run-Watch {
+  try {
+    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($statePath)) | Out-Null
+    $file = New-Object System.IO.FileStream((Watch-Path), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
+      [System.IO.FileShare]::Read)
+  } catch { return }   # one is running already
+  $bell = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, (Watch-Bell))
+  $bell.Reset() | Out-Null
+  $own = [System.Diagnostics.Process]::GetCurrentProcess()
+  try { $own.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }   # the runs it starts have it too
+  $program = Join $PSScriptRoot 'upload.ps1'
+  $mine = File-Sign $program
+  $network = On-Network $PSScriptRoot
+  $since = Get-Now
+  $searched = 0; $next = 0; $fails = 0; $gone = 0; $off = 0; $other = ''; $troubles = 0; $fresh = $true; $again = $false
+  $seen = ''; $still = $since
+  while ($true) {
+    $t = Get-Now
+    $pause = $LookEvery
+    try {
+      $s = Read-State $statePath
+      if ($s['auto'] -ne '1') {   # switched off; seen twice, since another program may hold the file for a moment
+        $off++
+        if ($off -ge 2) { break }
+        if ($bell.WaitOne(1000 * $StepEvery)) { break }
+        continue
+      }
+      $off = 0
+      # ---- this program itself: gone, or another version in its place?
+      $sign = File-Sign $program
+      if ($sign -eq '') { $gone++; if ($gone -ge 3 -and -not $network) { break } } else { $gone = 0 }
+      if ($sign -ne '' -and $sign -ne $mine) { if ($sign -eq $other) { $again = $true; break }; $other = $sign }   # the same twice: it is all there
+      # ---- the game's folders: looked for at the start and then once an hour
+      if ($searched -eq 0 -or $t - $searched -ge 3600 -or $t -lt $searched -or ($script:Games.Count -eq 0 -and $t - $searched -ge 300)) {
+        $script:Games = @()
+        Find-Games $s['folder']
+        $searched = $t
+      }
+      # ---- has the saved file changed since it was last dealt with, and does it stand still?
+      $saved = Sign-Of @(All-Saves)
+      if ($saved -ne $seen -or $still -gt $t) { if ($seen -ne '') { $next = 0 }; $seen = $saved; $still = $t }
+      $new = $saved -ne '' -and $saved -ne $s['saves.done']
+      $left = $fails -gt 0 -or @($s.Keys | Where-Object { $_ -like 'combat.todo.*' -or $_ -like 'part.*' }).Count -gt 0   # something the form did not take yet
+      $last = Last-Sent $s
+      if ($last -gt $t) { $last = 0 }               # the clock was set back
+      if ($next - $t -gt 3600) { $next = 0 }
+      if ($saved -eq '') { $says = 'the guide has not saved anything that it can find' }
+      elseif (-not $new -and -not $left) { $says = 'nothing new since the last send' }
+      elseif ($t - $still -lt $StillFor) { $says = 'the game has just saved; it sends in a moment'; $pause = $StepEvery }
+      elseif ($t -lt $next) { $says = 'the last try did not work; it tries again at ' + (When $next); $pause = [Math]::Min($LookEvery, $next - $t) }
+      elseif ($t - $last -lt $AutoEvery) { $says = 'there is something new; it waits two minutes after each send'; $pause = [Math]::Min($LookEvery, $AutoEvery - $t + $last) }
+      else {
+        Write-Watch $file @{ since = $since; looked = $t; says = 'sending now' }
+        $start = New-Object System.Diagnostics.ProcessStartInfo((Own-PowerShell), (Own-Arguments $PSScriptRoot '-Auto -Watched'))
+        $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.WorkingDirectory = $env:SystemRoot
+        $run = [System.Diagnostics.Process]::Start($start)
+        if (-not $run.WaitForExit(1800000)) { try { $run.Kill(); $run.WaitForExit() } catch { } }
+        $code = $run.ExitCode
+        $run.Dispose()
+        $t = Get-Now
+        if ($code -eq 0) { $fails = 0; $next = 0; $says = 'the last run went well'; $still = $t }
+        else {
+          $fails++
+          $next = $t + [int][Math]::Min(3600, $RetryEvery * [Math]::Pow(2, [Math]::Min(10, $fails - 1)))
+          $says = 'the last try did not work; it tries again at ' + (When $next)
+          $pause = [Math]::Min($LookEvery, $next - $t)
+        }
+      }
+      Write-Watch $file @{ since = $since; looked = $t; says = $says }
+      $troubles = 0
+      if ($fresh) { $fresh = $false; [GC]::Collect() }
+      try { $own.MaxWorkingSet = $own.MaxWorkingSet } catch { }   # gives memory back to Windows while it waits
+    } catch { $troubles++; if ($troubles -ge 20) { break } }
+    if ($bell.WaitOne([Math]::Max(1, $pause) * 1000)) { break }
+  }
+  $file.Close()
+  try { [System.IO.File]::Delete((Watch-Path)) } catch { }
+  $bell.Close()
+  if ($again) { Launch-Watch $PSScriptRoot }
+}
+
+function Write-Watch($file, $w) {
+  $text = 'version=' + $Version + "`r`ndir=" + $PSScriptRoot + "`r`npid=" + $PID + "`r`n"
+  foreach ($k in ($w.Keys | Sort-Object)) { $text += $k + '=' + $w[$k] + "`r`n" }
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+  $file.SetLength(0)
+  $file.Write($bytes, 0, $bytes.Length)
+  $file.Flush()
+}
+
+# ---------------------------------------------------------------- a copy on this PC, for a program on a network folder
+function On-Network([string]$dir) {
+  if ($dir.StartsWith('\\')) { return $true }
+  try { return (New-Object System.IO.DriveInfo($dir.Substring(0, 1))).DriveType -eq [System.IO.DriveType]::Network } catch { return $false }
+}
+
+function Local-Dir { return (Join ([System.IO.Path]::GetDirectoryName($statePath)) 'Uploader') }
+
+function Version-In([string]$dir) {   # the version of the program in a folder, $null when none is there
+  try { return [version][regex]::Match([System.IO.File]::ReadAllText((Join $dir 'upload.ps1')), "(?m)^\`$Version = '(\d+\.\d+\.\d+)'").Groups[1].Value } catch { return $null }
+}
+
+# Sets $script:Base, the folder automatic sending starts from: this one, or, when this one is on the network and the
+# player says yes, a copy on this PC. An automatic run never asks and never copies.
+function Choose-Home($state) {
+  $script:Base = $PSScriptRoot
+  if ($Auto -or -not (On-Network $PSScriptRoot)) { return }
+  $dir = Local-Dir
+  $there = Version-In $dir
+  if ($there -and $there -ge [version]$Version) { $script:Base = $dir; return }
+  if ($state['localcopy'] -eq '0' -and -not $Setup) { Say $NetworkNote; Say ''; return }
+  Say 'This program lies on a network folder. Automatic sending from there only works while Windows can reach that'
+  Say 'folder, which is often not so right after sign-in. A copy on this PC is better. It would go to'
+  Say ('  ' + $dir)
+  if ($there) { Say ('where version ' + $there + ' is now.') }
+  if (-not (Ask 'Keep a copy there and let automatic sending use it?' 'y')) {
+    if (-not $script:NoAnswer) { $state['localcopy'] = '0' }
+    Say $NetworkNote
+    Say ''
+    return
+  }
+  try {
+    if (-not (Stop-Watch)) { throw 'the one that is running did not end' }
+    [System.IO.Directory]::CreateDirectory($dir) | Out-Null
+    foreach ($n in 'upload.ps1', $LauncherName, 'Automatic sending on or off.cmd', 'README.txt', 'LICENSE') {
+      if ([System.IO.File]::Exists((Join $PSScriptRoot $n))) { [System.IO.File]::Copy((Join $PSScriptRoot $n), (Join $dir $n), $true) }
+    }
+    $script:Base = $dir
+    $state.Remove('localcopy')
+    Say 'Copied. Automatic sending uses that copy from now on.'
+  } catch { Say ('The copy was not made (' + $_.Exception.Message + ').'); Say $NetworkNote }
+  Say ''
+}
+
+# By hand, with automatic sending on: is it running, and if not, why; and it is started.
+function Tell-Watch($state) {
+  if ($testing -and $Pace -eq '') { return }
+  $w = Read-Watch
+  $why = ''
+  if ($w -and ($w['dir'] -ine $script:Base -or $w['version'] -ne [string](Version-In $script:Base))) {
+    if (-not (Stop-Watch)) { Say 'Automatic sending is running from another copy of this program, and did not end when told to. Restart the PC.'; Say ''; return }
+    $w = $null
+    $why = 'Until now it ran from another copy, or an older version, of this program.'
+  }
+  if ($w) {
+    Say ('Automatic sending is running in the background, since ' + (When ([double]('0' + $w['since']))) + '.')
+    Say ('It last looked at ' + (When ([double]('0' + $w['looked']))) + ': ' + $w['says'] + '.')
+    Say ''
+    $state['watched'] = '1'
+    return
+  }
+  if ($why -eq '') {
+    $why = 'It was ended in Task Manager, or did not start at the last sign-in to Windows.'
+    if ($state['watched'] -ne '1') { $why = 'Before version 1.2.0 it ran only once at each sign-in to Windows, and at most once in 20 hours.' }
+  }
+  if (Start-Watch $script:Base) {
+    $state['watched'] = '1'
+    Say ('Automatic sending is on, but was not running. ' + $why)
+    Say 'It is running now, in the background: it sends a moment after each logout or /reload.'
+  } else { Say ('Automatic sending is on, but is not running, and could not be started (' + $script:Why + ').') }
+  Say ''
 }
 
 # ---------------------------------------------------------------- the run
@@ -499,7 +1493,7 @@ try {
   [System.Net.ServicePointManager]::Expect100Continue = $false
 } catch { }
 
-$testing = ($Endpoint -ne '' -or $Look -ne '')
+$testing = ($Endpoint -ne '' -or $Pace -ne '' -or $Look -ne '')
 if ($testing -and ($State -eq '' -or $StartupDir -eq '')) {
   Say 'A test has to name its own -State and -StartupDir.'
   exit 2
@@ -511,41 +1505,47 @@ $runsPath = Join ([System.IO.Path]::GetDirectoryName($statePath)) 'uploader-runs
 
 trap {
   Say ('Something went wrong that this program did not expect: ' + $_.Exception.Message)
+  if ($Watch) { exit 1 }
   Say 'Run it again. If it happens every time, please tell the guide''s author what this window says.'
   Finish 1 'FAILED' 'The program stopped at an error it did not expect.'
 }
 
-# one run at a time, so that a run by hand and one started at sign-in never send the same data twice
+if ($Watch) { Run-Watch; exit 0 }
+
+# one run at a time, so that a run by hand and an automatic one never send the same data twice
 try {
   [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($statePath)) | Out-Null
-  $script:Lock = New-Object System.IO.FileStream(($statePath + '.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
-    [System.IO.FileShare]::None, 8, [System.IO.FileOptions]::DeleteOnClose)
+  for ($try = 0; ; $try++) {
+    try {
+      $script:Lock = New-Object System.IO.FileStream(($statePath + '.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
+        [System.IO.FileShare]::None, 8, [System.IO.FileOptions]::DeleteOnClose)
+      break
+    } catch { if ($try -ge 20 -or -not [System.IO.File]::Exists($statePath + '.lock')) { throw }; Start-Sleep -Milliseconds 500 }   # most runs are short
+  }
 } catch {
   if ([System.IO.File]::Exists($statePath + '.lock')) {
-    Say 'This program is already running, perhaps by itself. Wait a minute, then run it again.'
+    Say 'This program is already running, perhaps sending by itself just now. Wait a minute, then run it again.'
     Finish 2 '' ''
   }
   Say ('This program cannot keep its small file (' + $_.Exception.Message + '), so it cannot remember what it sends.')
   if ($Auto) { exit 2 }   # it could send the same data at every sign-in
 }
 $st = Read-State $statePath
-$epoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
-$now = [int][Math]::Floor(([DateTime]::UtcNow - $epoch).TotalSeconds)
+$now = Get-Now
 if ($Auto) { $st['autoseen'] = $now; Write-State $statePath $st }
+if ($Auto -and -not $Watched -and $st['auto'] -eq '1' -and ((Read-Watch) -or (Start-Watch $PSScriptRoot))) {
+  Finish 0 '' ''   # at sign-in: from here on the one that stays does the work, and it looks at once
+}
 
 if ($Setup) {
+  if ($st['auto'] -eq '1' -and (Read-Watch)) { Say 'Automatic sending is on, and running in the background.' }
   Ask-AutoStart $st
+  Ask-Numbers $st
   Write-State $statePath $st
   Finish 0 '' ''
 }
 
-$lastSent = 0
-foreach ($k in $st.Keys) {
-  if ($k -like 'sent.*') {
-    $t = 0
-    if ([int]::TryParse(($st[$k] + ' ').Split(' ')[1], [ref]$t) -and $t -gt $lastSent) { $lastSent = $t }
-  }
-}
+$lastSent = Last-Sent $st
 if ($lastSent -gt 0) { Say ('Last time data was sent from this PC: ' + (When $lastSent) + '.') }
 $lastAuto = @(Read-Runs | Where-Object { $_ -like '* | by itself | *' } | Select-Object -Last 1)
 if ($lastAuto.Count -gt 0 -and $lastAuto[0] -like '* | FAILED | *') {
@@ -553,7 +1553,7 @@ if ($lastAuto.Count -gt 0 -and $lastAuto[0] -like '* | FAILED | *') {
   Say ('The last automatic run (' + $p[0] + ') did not work. ' + $p[3])
 }
 Repair-AutoStart $st
-if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st }
+if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
 
 $url = $Endpoint
 if ($url -eq '') { $url = $FormUrl }
@@ -589,7 +1589,8 @@ if ($files.Count -eq 0) {
   }
 }
 
-# ---- the codes in it
+# ---- the codes in it. $savedSign: the files as they are now; what changes from here on is news again.
+$savedSign = Sign-Of $files
 $found = @()
 $damaged = 0
 foreach ($g in $script:Games) {
@@ -624,6 +1625,7 @@ if ($found.Count -eq 0) {
   Say 'There is no upload code in the saved file yet. The guide makes it when the game saves:'
   Say 'log out of the game (or type /reload) once, then run this again.'
   Say 'If "Keep my data ready for the uploader" is off in the guide''s options (/jlg options), turn it on first.'
+  if ((Do-Combat $st) -eq 'sent') { Finish 2 'FAILED' ('There was no upload code in the saved file. Combat numbers sent: ' + $script:CombatWhy + '.') }
   Finish 2 'FAILED' 'There was no upload code in the saved file.'
 }
 
@@ -638,15 +1640,19 @@ foreach ($s in $found) {
   if ($s['before'] -contains $s['digest']) {
     Say ('Install ' + $s['install'] + ': nothing new since the last send. The guide last had news on ' + (When $s['made']) + '.')
   } elseif ($Auto -and $wasWhen -gt 0 -and $wasWhen -le $now -and ($now - $wasWhen) -lt $AutoEvery) {
-    $waiting++   # started by the shortcut: one send in 20 hours is enough
+    $waiting++   # just sent: it goes a little later
   } else {
     $todo += $s
   }
 }
 if ($todo.Count -eq 0) {
+  if ($waiting -eq 0) { $st['saves.done'] = $savedSign }
+  $combat = Do-Combat $st
   if ($null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
   Write-State $statePath $st
-  if ($waiting -gt 0) { Finish 0 'waited' 'The last send was less than 20 hours ago.' }
+  if ($combat -eq 'FAILED') { Finish 1 'FAILED' ('The combat numbers were not sent: ' + $script:CombatWhy + '.') }
+  if ($combat -eq 'sent') { Finish 0 'sent' ('Combat numbers, ' + $script:CombatWhy + '.') }
+  if ($waiting -gt 0) { Finish 0 'waited' 'The last send was a moment ago.' }
   Say 'Nothing to do now. Play with the guide on, log out, and run this again.'
   Finish 0 'nothing new' 'Everything had been sent before.'
 }
@@ -711,7 +1717,11 @@ if ($failed) {
   Say 'Not everything was sent. Nothing is lost: run this again later, and only what is missing is sent.'
   Finish 1 'FAILED' ('Not everything was sent: ' + $script:WhyKept + '.')
 }
+if ($waiting -eq 0) { $st['saves.done'] = $savedSign; Write-State $statePath $st }
+$combat = Do-Combat $st
 if ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
-elseif ($st['auto'] -eq '1') { Say 'Nothing more to do: automatic sending is on, so this also happens by itself when you sign in to Windows.' }
+elseif ($st['auto'] -eq '1') { Say 'Nothing more to do: automatic sending is on, so this also happens by itself after you play.' }
 else { Say 'Nothing more to do. Run this again after you have played.' }
+if ($combat -eq 'FAILED') { Finish 1 'FAILED' ([string]$sentParts + ' part(s) sent, but not the combat numbers: ' + $script:CombatWhy + '.') }
+if ($combat -eq 'sent') { Finish 0 'sent' ([string]$sentParts + ' part(s), and combat numbers, ' + $script:CombatWhy + '.') }
 Finish 0 'sent' ([string]$sentParts + ' part(s).')

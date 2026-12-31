@@ -1,5 +1,6 @@
 @echo off
-rem Jartin's Leveling Guide: asks whether to send new data each time you sign in to Windows, and sets that.
+rem Jartin's Leveling Guide: asks whether to send new data by itself after you play, and whether to send numbers from
+rem the combat log too, and sets both. A no ends what is running in the background at once.
 title Jartin's Leveling Guide - automatic sending
 setlocal
 set "JLG_LAUNCHER=1"
