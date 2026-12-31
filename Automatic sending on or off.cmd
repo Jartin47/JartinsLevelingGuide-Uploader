@@ -1,6 +1,15 @@
 @echo off
 rem Jartin's Leveling Guide: asks whether to send new data each time you sign in to Windows, and sets that.
 title Jartin's Leveling Guide - automatic sending
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0upload.ps1" -Setup
+setlocal
+set "JLG_LAUNCHER=1"
+if exist "%~dp0upload.ps1" goto run
+echo This file cannot work alone: upload.ps1 has to be beside it. Nothing was changed.
+echo If you opened the zip and started this inside it: close this window, right-click the zip, choose
+echo "Extract All", and start this file in the folder that makes.
+goto end
+:run
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0upload.ps1" -Setup
+:end
 echo.
 pause

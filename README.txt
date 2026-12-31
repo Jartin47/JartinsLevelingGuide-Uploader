@@ -1,5 +1,5 @@
-Jartin's Leveling Guide: the uploader
-====================================
+Jartin's Leveling Guide: the uploader, version 1.1.0
+====================================================
 
 What this is
 ------------
@@ -16,10 +16,13 @@ in a guild or a group of friends who runs this program brings in the data of eve
 
 Where to put it
 ---------------
-Unzip this folder anywhere inside the game folder (the one that holds WTF and Interface), for example
-World of Warcraft\_forever_\JartinsLevelingGuide-Uploader. If the game is installed in its usual place
-(C:\Program Files (x86)\World of Warcraft), the folder can be anywhere, your Desktop included.
-Do not put it into the addon's own folder: updating the addon replaces that folder.
+Unzip it (right-click the zip, Extract All) and put the folder anywhere you like: your Desktop, your
+Documents, the game folder, another drive. It finds the game by itself. If it cannot, it asks you for the
+folder and remembers it.
+Two places are not good: the addon's own folder (Interface\AddOns\JartinsLevelingGuide), because updating the
+addon replaces that folder, and a folder for temporary files, because Windows empties it.
+If you say yes to automatic sending, leave the folder where it is. If you do move it, run "Send my data" once
+from the new place: that puts the automatic sending right again.
 
 How to use it
 -------------
@@ -27,9 +30,19 @@ How to use it
 2. Double-click "Send my data" in this folder.
 3. The first time it tells you what it is about to send and asks. Answer y to send.
 4. It then asks whether to do this by itself each time you sign in to Windows. That is up to you.
+The window says each time what was found, what was sent and what to do next. It stays open until you press a key.
 
-Windows may warn you before it runs a script that came from the internet. The two programs here are plain
-text: open "Send my data.cmd" and "upload.ps1" in Notepad to read exactly what they do.
+Windows may warn you before it runs a script that came from the internet: choose "More info", then "Run
+anyway". The two programs here are plain text: open "Send my data.cmd" and "upload.ps1" in Notepad to read
+exactly what they do.
+
+If it does not find the game
+----------------------------
+It asks "Where is World of Warcraft on this PC?". In Battle.net, click the gear beside the Play button, then
+"Show in Explorer". Drag the folder that opens into the program's window, or copy its address and paste it
+there, and press Enter. The World of Warcraft folder, _forever_ or any folder inside them will do.
+
+If you have the game more than once, the program reads the guide's saved file in each and names them all.
 
 What is sent
 ------------
@@ -43,7 +56,10 @@ What is not sent
 - No character names, account names, realm, guild or friends.
 - No chat, gear, gold, bags, talents or settings.
 - No record of where you have been or when you played.
-The program reads the codes out of the saved file and nothing else from it.
+- No folder names, and nothing else about your PC.
+The program reads the codes out of the saved file and nothing else from it. To find the game it looks at the
+folders around its own, the game's entry in Windows' list of programs, Battle.net's list of its games, a game
+that is running, and the usual places on each drive.
 
 Where it goes
 -------------
@@ -55,8 +71,11 @@ page does; the author does not.
 Stopping
 --------
 - To stop the automatic sending: double-click "Automatic sending on or off" and answer n. (It is a shortcut
-  in your Startup folder; Task Manager lists it under Startup apps.)
+  in your Startup folder; Task Manager lists it under Startup apps. Deleting the shortcut is not enough:
+  "Send my data" makes it again for as long as automatic sending is on.)
 - To stop the guide writing the code at all: /jlg options, Sharing, untick "Keep my data ready for the
   uploader".
-- The program keeps one small file of its own, with what it last sent:
-  %LOCALAPPDATA%\JartinsLevelingGuide\uploader.txt. Delete it and the program asks you everything again.
+- The program keeps two small files of its own in %LOCALAPPDATA%\JartinsLevelingGuide, and neither is sent:
+  uploader.txt (your answers, what it last sent, the game folder if you typed it) and uploader-runs.txt
+  (when it last ran and how that went, ten lines at most). Delete them and the program asks you everything
+  again.
