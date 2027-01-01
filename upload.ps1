@@ -92,12 +92,17 @@ $LauncherName = @{ Windows = 'Send my data.cmd'; Mac = 'Send my data.command'; L
 $AgentName = 'com.github.jartin47.jartinslevelingguide-uploader'
 $UnitName = 'jartinslevelingguide-uploader.service'
 # What those two run: one line for /bin/sh. It starts PowerShell with this script and -Watch, in the shell's own
-# place. When the script is gone (the folder was deleted without switching automatic sending off), it takes away
-# the file that started it instead: so what was set up ends by itself. (When only PowerShell is gone, nothing is
-# started and nothing is taken away: the next run by hand sets it right.) Its words, in this order: the script,
-# PowerShell, the file that starts it, on Linux the link that switches that file on (on a Mac the file once more),
-# and then what the part that stays is told.
-$EntryLine = 'f=$1; p=$2; a=$3; b=$4; shift 4; if [ -f "$f" ]; then POWERSHELL_TELEMETRY_OPTOUT=1; POWERSHELL_UPDATECHECK=Off; export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK; exec "$p" -NoProfile -File "$f" -Watch "$@"; fi; rm -f "$a" "$b"'
+# place. When the script was deleted or moved away (the folder went without automatic sending being switched off),
+# it takes away the file that started it instead: so what was set up ends by itself. It takes the script for
+# deleted when its folder is there without it, or when the folder that one lay in is there and holds something.
+# When that folder is not there either, or is empty, the disk is away rather than the program (a second disk or a
+# locked folder that comes after sign-in, or the empty folder such a disk is hung into): then nothing is started
+# and nothing is taken away, and the next sign-in, or the next run by hand, starts it. (When only PowerShell is
+# gone, nothing is started and nothing is taken away either: the next run by hand sets it right.) Its words, in
+# this order: the script, PowerShell, the file that starts it, on Linux the link that switches that file on (on a
+# Mac the file once more), and then what the part that stays is told. Program-Deleted below asks the same as the
+# line's end, for the part that stays.
+$EntryLine = 'f=$1; p=$2; a=$3; b=$4; shift 4; if [ -f "$f" ]; then POWERSHELL_TELEMETRY_OPTOUT=1; POWERSHELL_UPDATECHECK=Off; export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK; exec "$p" -NoProfile -File "$f" -Watch "$@"; fi; d=$(dirname "$f"); if [ -d "$d" ] || [ -n "$(ls -A "$(dirname "$d")" 2>/dev/null)" ]; then rm -f "$a" "$b"; fi'
 $NumbersName = 'combat-numbers-last-sent.txt'
 $NoLog = 'No combat log was found for the numbers. To make one, type /combatlog in the game (from version 2.27.3 the guide has an option for it).'
 $ShellName = 'Windows PowerShell'
@@ -1940,7 +1945,8 @@ function Ask-AutoStart($state) {
 # row become one more send; after a failed one it tries again after longer and longer pauses, an hour at most.
 # While it runs it holds "<state file>.watch" open, so there is never a second one, and that file says when it last
 # looked. It ends when automatic sending is switched off, when this program is gone, or was replaced by another
-# version (which it then starts).
+# version (which it then starts). (On a Mac and on Linux "gone" means deleted or moved away; while only the disk it
+# lies on is away, it waits for it: see Program-Deleted.)
 # Two things Windows gives it have no like on a Mac and on Linux, so there it has its own:
 #   - Holding a file open keeps no second program from opening it there, unless both ask for the file for
 #     themselves alone. So it holds a second, empty file that way, "<state file>.watch.one", and whoever wants to
@@ -2096,6 +2102,20 @@ function Last-Sent($state) {   # when anything was last sent from this PC, 0 for
   return $last
 }
 
+# A Mac and Linux: was this program deleted or moved away, or is only the disk it lies on away just now? Deleted,
+# when its folder is there without it, or when the folder that one lay in is there and holds something. A disk that
+# is away leaves nothing there, or only the empty folder it is hung into. ($EntryLine asks the same at sign-in.)
+function Program-Deleted([string]$dir) {
+  try {
+    if ([System.IO.File]::Exists((Join $dir 'upload.ps1'))) { return $false }
+    if ([System.IO.Directory]::Exists($dir)) { return $true }
+    $above = [System.IO.Path]::GetDirectoryName($dir)
+    if (-not $above -or -not [System.IO.Directory]::Exists($above)) { return $false }
+    foreach ($e in [System.IO.Directory]::EnumerateFileSystemEntries($above)) { return $true }
+    return $false
+  } catch { return $false }
+}
+
 function Run-Watch {
   $hold = $null
   try {
@@ -2144,7 +2164,17 @@ function Run-Watch {
       $off = 0
       # ---- this program itself: gone, or another version in its place?
       $sign = File-Sign $program
-      if ($sign -eq '') { $gone++; if ($gone -ge 3 -and -not $network) { $lost = $true; break } } else { $gone = 0 }
+      if ($sign -eq '') {
+        $gone++
+        if ($gone -ge 3 -and -not $network) {
+          if ($OS -eq 'Windows' -or (Program-Deleted $PSScriptRoot)) { $lost = $true; break }
+          # A Mac and Linux, and the disk this program lies on is away: nothing is started and nothing is taken
+          # away. It waits for the disk, and goes on when the program is there again.
+          Write-Watch $file @{ since = $since; looked = $t; says = 'the folder of this program cannot be reached just now; it waits for it' }
+          if (Wait-Bell $bell $LookEvery) { break }
+          continue
+        }
+      } else { $gone = 0 }
       if ($sign -ne '' -and $sign -ne $mine) { if ($sign -eq $other) { $again = $true; break }; $other = $sign }   # the same twice: it is all there
       # ---- the game's folders: looked for at the start and then once an hour
       if ($searched -eq 0 -or $t - $searched -ge 3600 -or $t -lt $searched -or ($script:Games.Count -eq 0 -and $t - $searched -ge 300)) {

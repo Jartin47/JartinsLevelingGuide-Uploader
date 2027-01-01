@@ -186,6 +186,10 @@ Automatic sending: what a yes sets up on a Mac
   Library/LaunchAgents named above, sign out and in again, and then delete the folder
   Library/Application Support/JartinsLevelingGuide/Uploader.
   (To open your Library: in the Finder, hold the Option key, open the Go menu and choose Library.)
+- It takes this folder for deleted only when the folder it lay in is still there and holds something else. When
+  that folder is gone too, or is empty, the program cannot tell a deleted folder from a disk that is away, and
+  leaves everything as it is: nothing is started, and the file in LaunchAgents stays. If the folder really is
+  deleted then, delete that one file by hand.
 
 Automatic sending: what a yes sets up on Linux
 - One file in your home folder: .config/systemd/user/jartinslevelingguide-uploader.service (under the folder
@@ -207,6 +211,14 @@ Automatic sending: what a yes sets up on Linux
   takes its file and its link away itself. If it is not running then, the service does the same at the next
   sign-in, and starts nothing. (Folders that were made for the file stay, empty.) By hand it is the one file
   named above: delete it, and nothing starts at the next sign-in.
+- If this folder lies on a disk that is not there yet when you sign in (a second disk, or a locked folder that
+  you open later): nothing is started at that sign-in, and nothing is taken away. Automatic sending starts again
+  at the next sign-in with the disk there, or at once when you start "Send my data". If the disk goes away while
+  the part that stays runs, it waits, and goes on when the disk is back.
+- How it tells the two apart: it takes this folder for deleted only when the folder it lay in is still there and
+  holds something else. When that folder is gone too, or is empty (as the folder is that a disk is hung into
+  while the disk is away), it takes the disk for away and leaves everything as it is. So if you delete this
+  folder and the folder it lay in is empty afterwards, delete the one file named above by hand.
 - What the system has to say about it:   systemctl --user status jartinslevelingguide-uploader.service
 
 On all three: deleting only what starts it (the shortcut, the file in LaunchAgents, the service) is not enough

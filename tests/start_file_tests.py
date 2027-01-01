@@ -505,7 +505,8 @@ def check_line(tmp, shell):
     top = os.path.join(tmp, "the line & more (x)" if WINDOWS else "the line & 'more' (x)")
     log = os.path.join(top, "log")
     os.makedirs(log)
-    f, p = os.path.join(top, "the program", "upload.ps1"), os.path.join(top, "power shell", "pwsh")
+    disk = os.path.join(top, "a disk")   # the folder the program's folder lies in
+    f, p = os.path.join(disk, "the program", "upload.ps1"), os.path.join(top, "power shell", "pwsh")
     a, b = os.path.join(top, "set up", "one.plist"), os.path.join(top, "set up", "wants", "two")
 
     def lay():
@@ -539,6 +540,28 @@ def check_line(tmp, shell):
     os.remove(f)
     code, out, noted, words = run()
     assert code == 0 and not noted and not os.path.exists(a) and not os.path.exists(b) and os.path.exists(p), "the line, with the program gone: %d %s %s" % (code, noted, out)
+    # the program's folder is gone (deleted, or moved away), and the folder it lay in holds something else: the same
+    lay()
+    shutil.rmtree(os.path.dirname(f))
+    script(os.path.join(disk, "something else.txt"), "else\n", 0o644)
+    code, out, noted, words = run()
+    assert code == 0 and not noted and not os.path.exists(a) and not os.path.exists(b), "the line, with the program's folder gone: %d %s %s" % (code, noted, out)
+    # the disk the program lies on is away, and the folder it is hung into is there, empty: nothing is started and
+    # nothing is taken away, so that the next sign-in, with the disk there, starts it again
+    shutil.rmtree(disk)
+    lay()
+    shutil.rmtree(os.path.dirname(f))
+    assert os.listdir(disk) == [], "the test's own folder is not empty"
+    code, out, noted, words = run()
+    assert code == 0 and not noted and os.path.exists(a) and os.path.exists(b), "the line, with the disk away and its folder empty: %d %s %s" % (code, noted, out)
+    # ... and the same when nothing of the disk is there, not even that folder
+    os.rmdir(disk)
+    code, out, noted, words = run()
+    assert code == 0 and not noted and os.path.exists(a) and os.path.exists(b), "the line, with the disk away: %d %s %s" % (code, noted, out)
+    # the disk is there again: started as before
+    lay()
+    code, out, noted, words = run()
+    assert code == 7 and "marker=the line" in noted and os.path.exists(a) and os.path.exists(b), "the line, with the disk there again: %d %s %s" % (code, noted, out)
     # only PowerShell is gone: nothing is started and nothing is taken away
     lay()
     os.remove(p)

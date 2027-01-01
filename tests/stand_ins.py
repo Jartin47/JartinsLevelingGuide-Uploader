@@ -29,7 +29,8 @@ UID = "501"   # the number of the made-up computer's one user
 LABEL = "com.github.jartin47.jartinslevelingguide-uploader"
 UNIT = "jartinslevelingguide-uploader.service"
 LINE = ('f=$1; p=$2; a=$3; b=$4; shift 4; if [ -f "$f" ]; then POWERSHELL_TELEMETRY_OPTOUT=1; POWERSHELL_UPDATECHECK=Off; '
-        'export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK; exec "$p" -NoProfile -File "$f" -Watch "$@"; fi; rm -f "$a" "$b"')
+        'export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK; exec "$p" -NoProfile -File "$f" -Watch "$@"; fi; '
+        'd=$(dirname "$f"); if [ -d "$d" ] || [ -n "$(ls -A "$(dirname "$d")" 2>/dev/null)" ]; then rm -f "$a" "$b"; fi')
 # what the window of a run has and the system's own start has not
 WINDOW_ONLY = ("WINEPREFIX", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "JLG_LAUNCHER", "JLG_TEST_ROOT")
 
@@ -144,10 +145,16 @@ def spawn(top, words):
         if line != LINE:
             raise Said(78, "the line the system is to run is not the one this stand-in knows:\n" + line)
         script, shell, first, second = rest[:4]
-        if not os.path.isfile(script):   # the script is gone: the file that started this goes, and its link
-            for gone in (first, second):
-                if os.path.lexists(gone):
-                    os.remove(gone)
+        if not os.path.isfile(script):
+            # The script is not there. Deleted or moved away (its folder is there without it, or the folder that one
+            # lay in is there and holds something): the file that started this goes, and its link. Else the disk is
+            # away (nothing is there, or only the empty folder it is hung into): nothing is taken away.
+            folder = os.path.dirname(script)
+            above = os.path.dirname(folder)
+            if os.path.isdir(folder) or (os.path.isdir(above) and os.listdir(above)):
+                for gone in (first, second):
+                    if os.path.lexists(gone):
+                        os.remove(gone)
             return None
         if not os.path.isfile(shell):    # only PowerShell is gone: nothing is started, and nothing is taken away
             return None

@@ -1672,6 +1672,48 @@ def check_auto(r, rules):
         assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 47: not switched off")
         s.gone(n, "test 47, switched off")
         nothing_left(p, before, "test 47, switched off")
+
+        # 48. the disk the program lies on is away (a second disk, or a locked folder, that comes after sign-in): the
+        #     program is not taken for deleted. At sign-in nothing is started and nothing is taken away, and the next
+        #     sign-in with the disk there starts it again. While it stays, it waits for the disk. (Deleted it is when
+        #     its folder is there without it, or when the folder that one lay in is there and holds something: test 43.)
+        disk, away = "home/mnt/second disk", "home/the disk, while it is away"
+        p, s = pc(tool=disk + "/JartinsLevelingGuide-Uploader", consent="1", **{"sent__" + pid: "%s 1" % digest})
+        p.save(digest)
+        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 48: not switched on")
+        set_up_still = lambda: os.path.isfile(p.entry) and (mac or os.path.lexists(p.link))
+        n = s.pid()
+        s.idle()
+        end_by_force(n)
+        s.until("test 48, ended by force", lambda: not stand_ins.alive(n))
+        os.rename(p.at(disk), p.at(away))
+        for how in ("nothing of it is there", "the empty folder it is hung into is there"):
+            if how.startswith("the empty"):
+                os.makedirs(p.at(disk))
+            p.system("login")
+            time.sleep(2)
+            assert set_up_still(), s.told("test 48, a sign-in with the disk away (%s): what starts it was taken away" % how)
+            assert p.system("state") == {} and not started_here(p.top), s.told("test 48, a sign-in with the disk away (%s): something was started" % how)
+        os.rmdir(p.at(disk))
+        os.rename(p.at(away), p.at(disk))
+        p.system("login")
+        s.until("test 48, a sign-in with the disk there again: it is started", lambda: s.now())
+        p.save("dddd48")
+        s.until("test 48, a sign-in with the disk there again: it sends", lambda: sent_digest() == "dddd48")
+        # ... and while it stays: it says that it waits, takes nothing away, and goes on when the disk is there again
+        n = s.pid()
+        s.idle()
+        os.rename(p.at(disk), p.at(away))
+        s.until("test 48, the disk goes away while it stays: it says so", lambda: "cannot be reached just now" in s.text())
+        s.looks(2)
+        assert set_up_still() and s.pid() == n, s.told("test 48, the disk away while it stays: it ended, or what starts it was taken away")
+        os.rename(p.at(away), p.at(disk))
+        p.save("dddd49")
+        s.until("test 48, the disk is there again while it stays: it sends", lambda: sent_digest() == "dddd49")
+        assert s.pid() == n, s.told("test 48: the part that stays is another one")
+        s.idle()
+        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 48: not switched off")
+        s.gone(n, "test 48, switched off")
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()

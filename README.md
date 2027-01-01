@@ -51,6 +51,9 @@ your own folder, and never asks for an administrator or a password. What a yes s
   `Library/Application Support/JartinsLevelingGuide/Uploader`, and switching off deletes that copy too.
 - On Linux it needs systemd with its part for your own programs (`systemctl --user`). Where that is missing, the
   program says so and does not ask.
+- If the uploader's folder lies on a disk that is not there yet when you sign in (a Mac, Linux), nothing is
+  started at that sign-in and nothing is taken away: it starts again at the next sign-in with the disk there, or
+  when you start **Send my data**.
 - The part that stays takes memory for as long as you are signed in: about 75 MB on Windows (all but some 10 MB of
   it put aside while it waits), and about 100 to 150 MB on a Mac and on Linux, where it is PowerShell 7.
 - If you move the folder later, run **Send my data** once from the new place. If you want to delete the folder,
