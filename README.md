@@ -5,13 +5,13 @@ what it sees while you quest (quest givers, turn-in spots, objectives, flight ma
 an addon cannot reach the internet. This program sends that record to the guide's author, so the routes get
 corrected. Running it is up to you: the addon works without it.
 
-It runs on Windows, and since 1.3.0 on a Mac and on Linux. **On a Mac and on Linux it has not been tried with the
-real game yet.** The author has neither, so it was tested there with made-up game folders only. If you run it,
-please say how it went, good or bad, in the
-[issues](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/issues).
+It runs on Windows, and since 1.4.0 on a Mac and on Linux. **On a Mac and on Linux it has not been tried with the
+real game yet.** The author has neither, so it was tested there with made-up game folders only, and automatic
+sending on GitHub's test machines, where no game is and nobody signs in. If you run it, please say how it went,
+good or bad, in the [issues](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/issues).
 
 ## Get it
-1. Download `JartinsLevelingGuide-Uploader-1.3.0.zip` from the
+1. Download `JartinsLevelingGuide-Uploader-1.4.0.zip` from the
    [latest release](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/releases/latest) and unzip it
    (on Windows: right-click it, **Extract All**).
 2. Put the folder anywhere you like: your Desktop, your Documents, the game folder, another drive. The program
@@ -27,13 +27,37 @@ please say how it went, good or bad, in the
      the file into the window and press Return.
    - **Linux:** open a terminal in the folder and type `sh "Send my data.sh"`.
 3. The first time it says what it is about to send and asks. If it finds a combat log, it asks whether to send
-   numbers from it too (damage, hits, misses, by spell and creature; no names). On Windows it then asks whether to
-   send by itself after you play; **Automatic sending on or off** changes both answers later.
+   numbers from it too (damage, hits, misses, by spell and creature; no names). Then it asks whether to send by
+   itself after you play.
+4. **Automatic sending on or off** asks the last two questions again, whenever you like, with nothing to type but
+   y or n: a double-click on Windows, `Automatic sending on or off.command` on a Mac, and
+   `sh "Automatic sending on or off.sh"` on Linux.
 
-With automatic sending (Windows) the program stays running in the background: it watches the guide's saved file and
-sends when the game has written it, at each logout and `/reload`. The window of **Send my data** says whether it is
-running, what was found, what was sent and what to do next. If you move the folder later, run **Send my data** once
-from the new place. On a Mac and on Linux sending by itself is not there yet. It comes with a later version.
+## Automatic sending
+Nothing of it is set up before your yes. With a yes the program stays running in the background, from that moment
+and again from each sign-in: it watches the guide's saved file and sends when the game has written it, at each
+logout and `/reload`. It sends nothing that **Send my data** would not send. It is set up for you alone, inside
+your own folder, and never asks for an administrator or a password. What a yes sets up:
+
+| System | What starts it at sign-in | Where |
+|---|---|---|
+| Windows | one shortcut | your Startup folder |
+| Mac | one launch agent file, `com.github.jartin47.jartinslevelingguide-uploader.plist` | `Library/LaunchAgents` in your own folder |
+| Linux | one systemd user service, `jartinslevelingguide-uploader.service`, and the link that switches it on | `.config/systemd/user` in your home folder |
+
+- **Automatic sending on or off**, answered with n, ends it at once and takes that away again.
+- On a Mac it cannot start from Desktop, Documents, Downloads, iCloud Drive or another disk: the Mac keeps
+  programs in the background out of those. There the program asks whether it may keep a copy of itself in
+  `Library/Application Support/JartinsLevelingGuide/Uploader`, and switching off deletes that copy too.
+- On Linux it needs systemd with its part for your own programs (`systemctl --user`). Where that is missing, the
+  program says so and does not ask.
+- The part that stays takes memory for as long as you are signed in: about 75 MB on Windows (all but some 10 MB of
+  it put aside while it waits), and about 100 to 150 MB on a Mac and on Linux, where it is PowerShell 7.
+- If you move the folder later, run **Send my data** once from the new place. If you want to delete the folder,
+  switch automatic sending off first.
+
+`README.txt` says all of it exactly, for each system: every file and folder, what switching off takes away, and
+what to delete by hand if the folder went first.
 
 ## On a Mac and on Linux
 - The program is a PowerShell script. Windows has PowerShell built in; a Mac and Linux need **PowerShell 7**,
@@ -42,7 +66,7 @@ from the new place. On a Mac and on Linux sending by itself is not there yet. It
   (about 70 MB, about 200 MB once unpacked) into the uploader's own folder and nowhere else. It asks first, and it
   checks what arrived against a SHA-256 fingerprint written in the start file before it unpacks or starts anything.
   It asks for no password and installs nothing: delete the folder and PowerShell is gone with it. Answer no, and
-  nothing is fetched or changed.
+  nothing is fetched or changed. Automatic sending needs that PowerShell to stay where it is.
 - It looks for the game in the usual places: on a Mac in `/Applications`, Battle.net's list and a few folders on
   every disk; on Linux inside the folders of Wine, Lutris, Steam's Proton and Bottles. Nobody has seen yet where
   the game really is there, so these places are a best guess. If it does not find the game, it asks for the folder
@@ -50,20 +74,25 @@ from the new place. On a Mac and on Linux sending by itself is not there yet. It
 - `README.txt` has the details.
 
 ## What it is
-- `upload.ps1`, a PowerShell script, and its start files: two `.cmd` files for Windows, `Send my data.command`
-  for a Mac and `Send my data.sh` for Linux (the last two are the same file). All are plain text: open them in
-  Notepad or any text editor to read exactly what they do.
+- `upload.ps1`, a PowerShell script, and its start files, two for each system: `Send my data` and `Automatic
+  sending on or off`, as `.cmd` for Windows, `.command` for a Mac and `.sh` for Linux (the `.command` and the
+  `.sh` of each are the same file). All are plain text: open them in Notepad or any text editor to read exactly
+  what they do.
 - `README.txt` says what is sent (no character, account or realm names, no chat, gear or gold), where it
-  goes and how to stop it. Read it first.
+  goes, what automatic sending sets up and how to stop it. Read it first.
 - After each send of combat numbers, `combat-numbers-last-sent.txt` holds all that was sent.
 - `tests` holds the program's tests. They run at every push on Windows, on a Mac and on Linux
   (`.github/workflows/tests.yml`), with made-up game folders and a stand-in for the form. `python tests/run.py`
   runs them on your own computer. They are not in a release's zip.
 
-## What is new in 1.3.0
-- It runs on a Mac and on Linux: sending by hand and the combat numbers. Not yet tried with the real game there.
+## What is new in 1.4.0
+- It runs on a Mac and on Linux, with everything it does on Windows: sending by hand, the combat numbers, and
+  sending by itself after you play. Not yet tried with the real game there.
 - On a Mac and on Linux the start file uses PowerShell 7 if it is installed, and else offers to fetch it into the
   uploader's own folder, after a yes.
+- Automatic sending on a Mac and on Linux starts only after your yes, is set up for you alone and without an
+  administrator, and **Automatic sending on or off** takes all of it away again. `README.txt` names every file.
+- **Automatic sending on or off** is there for a Mac and for Linux too, so nothing has to be typed but y or n.
 - Windows: nothing changes in what you see or are asked. One fault is mended: now and then **Send my data** took
   the part that runs in the background for gone, and started it anew.
 - Nothing new is sent: not which system you use, and not which PowerShell.

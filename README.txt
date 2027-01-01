@@ -1,4 +1,4 @@
-Jartin's Leveling Guide: the uploader, version 1.3.0
+Jartin's Leveling Guide: the uploader, version 1.4.0
 ====================================================
 
 What this is
@@ -17,7 +17,7 @@ You do not have to run it. Data also travels in game, from one copy of the guide
 yes to sharing), and a code carries what your copy heard from others as well as what it saw. So one player
 in a guild or a group of friends who runs this program brings in the data of everyone they met.
 
-It runs on Windows, and since version 1.3.0 on a Mac and on Linux. It is the same program on all three.
+It runs on Windows, and since version 1.4.0 on a Mac and on Linux. It is the same program on all three.
 On a Mac and on Linux it has NOT been tried with the real game yet: see "On a Mac" and "On Linux" below.
 
 Where to put it
@@ -26,10 +26,12 @@ Unzip it (right-click the zip, Extract All) and put the folder anywhere you like
 Documents, the game folder, another drive. It finds the game by itself. If it cannot, it asks you for the
 folder and remembers it.
 Two places are not good: the addon's own folder (Interface\AddOns\JartinsLevelingGuide), because updating the
-addon replaces that folder, and a folder for temporary files, because Windows empties it.
+addon replaces that folder, and a folder for temporary files, because the system empties it.
 A network folder works, but automatic sending from there only works while Windows can reach it. The program
 offers to keep a copy of itself on this PC for that. (Windows also prints three lines about "UNC paths" when you
 start it from a network folder. They do no harm.)
+On a Mac, sending by hand works from any folder. Automatic sending cannot start from Desktop, Documents or
+Downloads there: see "Automatic sending: what a yes sets up on a Mac".
 If you say yes to automatic sending, leave the folder where it is. If you do move it, run "Send my data" once
 from the new place: that puts the automatic sending right again.
 
@@ -39,18 +41,21 @@ How to use it
 2. Double-click "Send my data" in this folder. (On a Mac and on Linux: see below.)
 3. The first time it tells you what it is about to send and asks. Answer y to send.
 4. If it finds a combat log, it asks once whether to send numbers from it too. Enter alone is a no.
-5. On Windows it then asks whether to send by itself after you play. That is up to you.
+5. It then asks whether to send by itself after you play. That is up to you. (Where the system cannot do
+   that, the program says so and does not ask.)
 The window says each time what was found, what was sent, whether automatic sending is running, and what to do next.
 It stays open until you press a key.
+"Automatic sending on or off" in this folder asks the last two questions again, whenever you like.
 
 Windows may warn you before it runs a script that came from the internet: choose "More info", then "Run
-anyway". The two programs here are plain text: open "Send my data.cmd" and "upload.ps1" in Notepad to read
+anyway". The programs here are plain text: open "Send my data.cmd" and "upload.ps1" in Notepad to read
 exactly what they do.
 
 On a Mac
 --------
-Not yet tried with the real game. The author has no Mac. So far this was tested with made-up game folders only.
-If you run it, please tell how it went, good or bad: github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
+Not yet tried with the real game. The author has no Mac. So far this was tested with made-up game folders only,
+and automatic sending with GitHub's Macs, where nobody signs in and no game is. If you run it, please tell how
+it went, good or bad: github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
 
 To start it: double-click "Send my data.command". A Terminal window opens and the program runs in it.
 - The first time, the Mac refuses to open the file, because it came from the internet and Apple does not know
@@ -61,6 +66,10 @@ To start it: double-click "Send my data.command". A Terminal window opens and th
 - The Mac may ask whether Terminal may look into the folder (Desktop, Documents or Downloads). Say yes: the
   program has to read its own folder.
 
+"Automatic sending on or off.command" is started in the same way, and the first time the Mac refuses it in the
+same way. It asks whether to send by itself after you play, and about the combat numbers. There is nothing to
+type but y or n.
+
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
 
 Where it looks for the game: World of Warcraft in /Applications, in the Applications and Games folders of your
@@ -68,18 +77,19 @@ own folder and in /Users/Shared, Battle.net's list of its games, a game that is 
 every other disk. Nobody has seen yet where the game really is on a Mac, so these places are a best guess. If
 it does not find the game, it asks you for the folder once and remembers it.
 
-Sending by itself is not there yet on a Mac. It comes with a later version. Start the program after you have
-played.
-
 On Linux
 --------
 Not yet tried with the real game. The author has no Linux PC with the game. So far this was tested with made-up
-game folders only. If you run it, please tell how it went, good or bad:
-github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
+game folders only, and automatic sending with GitHub's Linux machines, where nobody signs in and no game is. If
+you run it, please tell how it went, good or bad: github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
 
 To start it: open a terminal in this folder and type
     sh "Send my data.sh"
 (Some file managers also run the file on a double-click, or offer "Run in terminal". Many do not.)
+
+To switch automatic sending or the combat numbers on or off, type
+    sh "Automatic sending on or off.sh"
+It asks the two questions again. There is nothing to type but y or n.
 
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
 
@@ -89,9 +99,6 @@ WINEPREFIX names), Lutris (Games in your home folder), Steam's Proton and Bottle
 In each it tries the usual places for the game and Battle.net's list of its games. Nobody has seen yet where the
 game really is on Linux, so these places are a best guess. If it does not find the game, it asks you for the
 folder once and remembers it. Capital and small letters in folder names do not matter to it.
-
-Sending by itself is not there yet on Linux. It comes with a later version. Start the program after you have
-played.
 
 PowerShell 7 on a Mac and on Linux
 ----------------------------------
@@ -107,23 +114,102 @@ The program is a PowerShell script. Windows has PowerShell built in. A Mac and L
   .config/powershell or .local/share/powershell. They are its own notes. Delete them too if you like.)
 - If you answer no, nothing is fetched and nothing is changed. The window then names Microsoft's own page on
   how to install PowerShell 7. Install it that way and start the file again.
-PowerShell 7 tells Microsoft that it was started, unless it is told not to. The start file tells it not to.
+- Automatic sending starts the same PowerShell that was used when you said yes to it. One that the start file
+  fetched lies in this folder (the folder "powershell-7.7.1"): leave it there. When that PowerShell is gone or
+  was moved, automatic sending starts nothing. The next "Send my data" says so and sets it right.
+PowerShell 7 tells Microsoft that it was started, unless it is told not to. The start files tell it not to, and
+so does what automatic sending sets up.
 On Linux PowerShell needs a few of the system's own libraries (ICU among them). Most systems have them.
 
-Automatic sending (Windows)
----------------------------
-With your yes the program stays running in the background, from the moment you say yes and again from each
-sign-in to Windows. What it does there:
+Automatic sending
+-----------------
+Nothing of this is set up before you say yes to "Send new data by itself after you play?". With your yes the
+program stays running in the background, from that moment and again from each sign-in. It is set up for you
+alone, inside your own folder. It never asks for an administrator or a password, on none of the three systems.
+What it does there:
 - It watches one thing: the time and size of the guide's saved file (JartinsLevelingGuide.lua in the game's WTF
   folder), every 45 seconds. The game writes that file at each logout and /reload.
 - When the file has changed and stood still for ten seconds, it sends what is new in it. If you said yes to the
   combat numbers, it reads what your combat log got since the last time and sends the numbers from it as well.
+  It sends nothing that "Send my data" would not send.
 - Several /reloads in a row become one or two sends: after each it waits two minutes. If the internet is away, it
   keeps what is to be sent and tries again later.
-- In Task Manager it is one "Windows PowerShell", without a window. It uses nearly no processor time.
-- It ends when you sign out, or at once when you switch it off: double-click "Automatic sending on or off" and
-  answer n.
+- It has no window and uses nearly no processor time. It does take memory for as long as you are signed in. On
+  Windows it is one "Windows PowerShell" in Task Manager: about 75 MB in all, of which Windows puts all but some
+  10 MB aside while it waits. On a Mac and on Linux it is one "pwsh" (PowerShell 7, a bigger program) in Activity
+  Monitor or in the system's list: about 100 to 150 MB.
+- It ends when you sign out, or at once when you switch it off: start "Automatic sending on or off" and
+  answer n. That also takes away what the yes set up. What that is on each system stands below. (Only while it
+  is in the middle of a send, the window tells you to wait a minute and to start it again.)
 "Send my data" says whether it is running, when it last looked and what it is waiting for.
+
+Automatic sending: what a yes sets up on Windows
+- One shortcut, "Jartins Leveling Guide - send my data", in your Startup folder. (To see that folder: press the
+  Windows key and R, type shell:startup and press Enter.) At sign-in it starts "Send my data" in this folder,
+  which starts the part that stays and closes again.
+- Only when this folder is on the network and you say yes to one more question: a copy of the program in
+  %LOCALAPPDATA%\JartinsLevelingGuide\Uploader, which the shortcut then starts.
+- To switch it off: double-click "Automatic sending on or off" and answer n. That ends the part that stays at
+  once and takes the shortcut away. A copy in %LOCALAPPDATA% stays: delete that folder if you like.
+- If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes, and
+  nothing starts at the next sign-in. The shortcut is still there and leads nowhere, and Windows says nothing
+  about it. Delete the shortcut from the Startup folder by hand.
+
+Automatic sending: what a yes sets up on a Mac
+- One file in your own folder: Library/LaunchAgents/com.github.jartin47.jartinslevelingguide-uploader.plist
+  (and the folder LaunchAgents, if your Library had none). It is a "launch agent" of your user alone. It tells
+  the Mac to start the part that stays at each sign-in: it names /bin/sh, upload.ps1 in this folder, and the
+  PowerShell 7 that was used. The Mac is told of the file at once, so the part that stays runs from your yes on.
+- The Mac may show a notice that "sh" can now run in the background, and it lists it in System Settings, General,
+  Login Items. That is this program. If you switch it off there, automatic sending no longer starts.
+- Only when this folder is in Desktop, Documents or Downloads, in iCloud Drive or a folder of that kind, or on
+  another disk: the Mac keeps programs that run in the background out of those folders, or asks about them again
+  and again. So the program asks one more question: whether it may keep a copy of itself in your Library, in
+  Library/Application Support/JartinsLevelingGuide/Uploader. The copy is upload.ps1, "Send my data.command",
+  README.txt and LICENSE, and PowerShell 7 as well (about 200 MB) when the start file fetched it into this folder.
+  Automatic sending then runs from that copy. With a no there is no automatic sending from such a folder. Move
+  the folder into your own folder (beside Desktop and Documents, not inside them) and it needs no copy.
+- With such a copy, automatic sending goes on when you move or delete this folder. Switch it off first.
+- If the game itself lies in Desktop, Documents or Downloads or on another disk, the Mac may ask whether "pwsh"
+  or "sh" may look into that folder. Say yes: without it the part that stays cannot see the guide's saved file,
+  and "Send my data" then tells you that the guide has not saved anything that it can find. If you said no:
+  System Settings, Privacy & Security, Files and Folders, and allow it there. Sending by hand still works.
+- To switch it off: start "Automatic sending on or off.command" and answer n. That ends the part that stays at
+  once, takes the file in LaunchAgents away (and the folder, when the program made it and nothing else is in
+  it), tells the Mac to forget it, and deletes the copy in your Library if there is one.
+- If you deleted this folder and did not switch it off first: without a copy, the part that stays ends within a
+  few minutes and takes its file in LaunchAgents away itself. If it is not running then, the file does the same
+  the next time the Mac starts it, and starts nothing. With a copy in your Library it goes on sending. To end
+  that, get the zip again and start "Automatic sending on or off.command". Or by hand: delete the one file in
+  Library/LaunchAgents named above, sign out and in again, and then delete the folder
+  Library/Application Support/JartinsLevelingGuide/Uploader.
+  (To open your Library: in the Finder, hold the Option key, open the Go menu and choose Library.)
+
+Automatic sending: what a yes sets up on Linux
+- One file in your home folder: .config/systemd/user/jartinslevelingguide-uploader.service (under the folder
+  XDG_CONFIG_HOME names, if that is set), and the folders on the way to it when they were not there. It is a
+  "systemd user service": it names /bin/sh, upload.ps1 in this folder, and the PowerShell 7 that was used.
+- One link beside it, default.target.wants/jartinslevelingguide-uploader.service. Your systemd makes it when it
+  is told to switch the service on (systemctl --user enable), and it is what starts the service at sign-in.
+- The service is started at once, so the part that stays runs from your yes on.
+- Nothing is changed outside your home folder, and nothing for other users: no sudo, no service of the system,
+  no "linger". So it runs while you are signed in, and ends when you sign out.
+- It needs systemd with its part for your own programs (systemctl --user), which most desktop systems have.
+  Where that is missing, the program says that sending by itself is not possible here, and does not ask.
+- A folder name with one of the letters " \ % $ in it cannot be written into such a file. The program says so
+  and sets nothing up: move this folder, or give it a plainer name.
+- To switch it off: type   sh "Automatic sending on or off.sh"   and answer n. That ends the part that stays at
+  once, has systemd switch the service off, and takes the file and the link away, and the folders the program
+  made for them when nothing else is in them.
+- If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes and
+  takes its file and its link away itself. If it is not running then, the service does the same at the next
+  sign-in, and starts nothing. (Folders that were made for the file stay, empty.) By hand it is the one file
+  named above: delete it, and nothing starts at the next sign-in.
+- What the system has to say about it:   systemctl --user status jartinslevelingguide-uploader.service
+
+On all three: deleting only what starts it (the shortcut, the file in LaunchAgents, the service) is not enough
+while this folder is still there. "Send my data" makes it again for as long as automatic sending is on. Use
+"Automatic sending on or off".
 
 If it does not find the game
 ----------------------------
@@ -156,7 +242,7 @@ Numbers, counted on your PC, for each day and each dungeon or continent:
   taken, deaths. In a small group that can be the sum of one player, but it never says whose.
 - The day (no time), the number of the dungeon or continent, the version of this program and the kind of log.
 After each send the file "combat-numbers-last-sent.txt" beside the program holds all that was sent, in words and as
-it went. (If you let the program keep a copy on this PC, automatic sends write it in that copy's folder.)
+it went. (If you let the program keep a copy of itself, automatic sends write it in that copy's folder.)
 The install id of the quest data is not in it.
 The log itself is never sent, nor any line of it, nor any name: not yours, not your pet's, not anybody else's.
 To have a combat log, type /combatlog in the game; from version 2.27.3 the guide has an option that turns it on by
@@ -183,14 +269,10 @@ page does; the author does not.
 
 Stopping
 --------
-- To stop the automatic sending: double-click "Automatic sending on or off" and answer n. That ends it at once
-  and takes its shortcut out of your Startup folder. (Deleting the shortcut yourself is not enough: "Send my
-  data" makes it again for as long as automatic sending is on.)
-- To stop the combat numbers: the same program asks about them next. Answer n. On a Mac and on Linux there is
-  no second file for that: start the program with -Setup behind its name, and it asks again. On Linux that is
-      sh "Send my data.sh" -Setup
-  and on a Mac: open Terminal, type   sh   and a space, drag "Send my data.command" into the window, type a
-  space and -Setup, and press Return.
+- To stop the automatic sending: start "Automatic sending on or off" and answer n. (Windows: double-click it.
+  A Mac: "Automatic sending on or off.command". Linux:   sh "Automatic sending on or off.sh"   in a terminal.)
+  That ends it at once and takes away what was set up for it: see "Automatic sending" above for each system.
+- To stop the combat numbers: the same program asks about them next. Answer n.
 - To stop the guide writing the code at all: /jlg options, Sharing, untick "Keep my data ready for the
   uploader".
 - The program keeps a few small files of its own in %LOCALAPPDATA%\JartinsLevelingGuide, and none is sent:
@@ -201,4 +283,8 @@ Stopping
   everything again.
   On a Mac the folder is Library/Application Support/JartinsLevelingGuide in your own folder. On Linux it is
   .local/share/JartinsLevelingGuide in your home folder (or in the folder XDG_DATA_HOME names). There only you
-  can look into it.
+  can look into it. On those two uploader.txt also holds the game folder the program found, so that the part
+  that stays finds the same one, and the folders that were made for automatic sending, so that they can be
+  taken away again. While automatic sending runs there is one more empty file beside uploader.txt.watch:
+  uploader.txt.watch.one. Switching it off takes both away. If you delete uploader.txt there while automatic
+  sending is on, the part that stays ends by itself within a few minutes, and takes away what starts it.
