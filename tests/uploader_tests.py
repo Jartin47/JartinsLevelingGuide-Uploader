@@ -160,7 +160,9 @@ def check_reach():
     beside the notes and nowhere else. The game is looked for inside -Look alone. It ends no process but one it
     started itself.
     The tests: they name none of this computer's own places, they look for what runs only in their own folders, and
-    they end a process only by its number. (check_own_places runs the first of these.)"""
+    they end a process only by its number. (check_own_places runs the first of these.)
+    It also reads the program as it was before a no deleted the copy on Windows (1.4.0 up to commit a647c73, which
+    has no $CopyMark): the kit for a second PC runs the new tests against that one too, and reads it first."""
     t = raw("upload.ps1").decode("ascii").replace("\r\n", "\n")
 
     def once(words, what):
@@ -184,18 +186,26 @@ def check_reach():
     assert words < held < held_too < notes, "upload.ps1: a test's run is not held back before the place of the notes is chosen"
 
     # the copy on the PC: the folder "Uploader" beside the notes, and nothing but that folder
-    local = function_text("Local-Dir")
-    assert "GetDirectoryName($statePath)" in local and "'Uploader'" in local and "$env:" not in local, "upload.ps1, Local-Dir: the copy's folder is not the one beside the notes:\n" + local
+    once("\nfunction Local-Dir { return [System.IO.Path]::GetFullPath((Join ([System.IO.Path]::GetDirectoryName($statePath)) 'Uploader')) }\n",
+         "the copy's folder is the folder Uploader beside the notes")
     copy = function_text("Remove-Copy")
-    assert "\n  $dir = Local-Dir\n" in copy and "$f = Join $dir $n\n" in copy and "\n  $mark = Join $dir $CopyMark\n" in copy, "upload.ps1, Remove-Copy: what it deletes is not named from the copy's folder"
-    assert re.findall(r"\]::Delete\(([^)]*)\)", copy) == ["$dir, $true", "$f", "$mark", "$dir"], \
-        "upload.ps1, Remove-Copy deletes something else than the copy's named files, its mark and its folder: %s" % re.findall(r"\]::Delete\(([^)]*)\)", copy)
-    # a whole folder with all that is in it goes in two places only, and never by Windows' rules
-    assert len(re.findall(r"Directory\]::Delete\([^\n]*?, \$true\)", t)) == 2 and "Remove-Item" not in t, "upload.ps1 deletes a whole folder in more places than the two a Mac has"
-    assert 0 < copy.index("if ($OS -eq 'Mac') {") < copy.index("Delete($dir, $true)") < copy.index("if (-not $asked -and -not (Copy-Marked)) { return }"), \
-        "upload.ps1, Remove-Copy: a whole folder is deleted outside a Mac's rules"
+    deletes = re.findall(r"\]::Delete\(([^)]*)\)", copy)
+    before = "$CopyMark" not in t   # the program of before: a no deleted no copy on Windows
+    assert "\n  $dir = Local-Dir\n" in copy, "upload.ps1, Remove-Copy: what it deletes is not the copy's folder"
+    if before:
+        assert deletes == ["$dir, $true"] and 0 < copy.index("if ($OS -ne 'Mac' -or ") < copy.index("Delete($dir, $true)"), \
+            "upload.ps1 (the program of before), Remove-Copy deletes something on another system than a Mac: %s" % deletes
+    else:
+        assert "$f = Join $dir $n\n" in copy and "\n  $mark = Join $dir $CopyMark\n" in copy, "upload.ps1, Remove-Copy: what it deletes is not named from the copy's folder"
+        assert deletes == ["$dir, $true", "$f", "$mark", "$dir"], "upload.ps1, Remove-Copy deletes something else than the copy's named files, its mark and its folder: %s" % deletes
+        assert 0 < copy.index("if ($OS -eq 'Mac') {") < copy.index("Delete($dir, $true)") < copy.index("if (-not $asked -and -not (Copy-Marked)) { return }"), \
+            "upload.ps1, Remove-Copy: a whole folder is deleted outside a Mac's rules"
+    # a whole folder with all that is in it goes in two places only: a Mac's copy, and the PowerShell inside a copy
+    # (a folder in the copy's own folder; Windows' copy holds none, and the new program ends before that on Windows)
+    assert len(re.findall(r"Directory\]::Delete\([^\n]*?, \$true\)", t)) == 2 and "Remove-Item" not in t, "upload.ps1 deletes a whole folder in more places than the two it has"
     again = function_text("Copy-Program")
-    assert 0 < again.index("if ($OS -eq 'Windows') { return }") < again.index("Directory]::Delete("), "upload.ps1, Copy-Program: a whole folder is deleted by Windows' rules"
+    assert "[System.IO.Directory]::Delete((Join $dir $top), $true)" in again and \
+        (before or 0 < again.index("if ($OS -eq 'Windows') { return }") < again.index("Directory]::Delete(")), "upload.ps1, Copy-Program: a whole folder is deleted by Windows' rules, or outside the copy's folder"
 
     # the game is looked for inside -Look: Windows' own record, Battle.net's list, the game that runs, the drives
     f = function_text("Folders-FromWindows")
@@ -2463,7 +2473,9 @@ def check_own_places(r):
                 done = subprocess.run(ps_file(os.path.join(p.tool, "upload.ps1"), *(mode + named)), capture_output=True, encoding="utf-8", errors="replace",
                                       timeout=300, stdin=subprocess.DEVNULL, env=e)
                 out = (done.stdout or "") + (done.stderr or "")
-                said = out.strip() == "" if mode == ["-Auto"] else "A test has to name its own -State and -StartupDir." in out   # (an automatic run has no window to say it in)
+                # (the run at sign-in and the part that stays have no window to say it in: upload.ps1 sets $Auto for
+                #  -Watch too, and Say writes nothing then. So they end with 2 and not a word)
+                said = out.strip() == "" if mode in (["-Auto"], ["-Watch"]) else "A test has to name its own -State and -StartupDir." in out
                 assert done.returncode == 2 and said and not Form.seen and not written() and not os.listdir(p.startup), \
                     ("a run with a word of the tests, %s named, %s: it ended with %d (2 is right), %d request(s) reached the form, and it left %s\n%s"
                      % (what, " ".join(mode) or "by hand", done.returncode, len(Form.seen), written() + os.listdir(p.startup) or "nothing", out))
