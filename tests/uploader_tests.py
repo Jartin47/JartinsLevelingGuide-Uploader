@@ -1755,8 +1755,13 @@ def check_auto(r, rules):
         assert code == 0 and out.count("Saved file of the guide:") == 2 and "only the newer of the two is used" in out and answers(reqs) == one and sent_digest() == "dddd50", \
             s.told("test 49, by hand with a second copy of the game: %d\n%s" % (code, out))
         assert s.pid() == n, s.told("test 49: the part that stays is another one")
+        # (the run by hand has dealt with both files; the part that stays sees that its one file is not what was
+        #  dealt with, starts a run, and that run finds nothing new in the folder that was kept)
+        by_hand = p.remembered().get("saves.done")
+        Form.seen[:] = []
+        s.until("test 49, after the run by hand: the part that stays has looked at its own folder again", lambda: p.remembered().get("saves.done") not in (None, by_hand))
         s.idle()
-        assert not Form.seen, s.told("test 49: after the run by hand the part that stays sent something")
+        assert not Form.seen and sent_digest() == "dddd50", s.told("test 49: after the run by hand the part that stays sent something")
         os.remove(kept)   # the kept folder has the guide's saved file no more: now the other one counts
         p.game(second, pid, "dddd51", one, at=1765700000 + 200)
         p.system("login")
