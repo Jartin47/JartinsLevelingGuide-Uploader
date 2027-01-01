@@ -686,7 +686,7 @@ def check_combat(r, rules):
 
 def check_background(r):
     """Windows: with automatic sending on, one process stays, watches the saved file and sends when the game wrote it
-    (tests 25 to 34).
+    (tests 25 to 34, and 47 and 48: nothing is sent, and no run is started, before the yes to sending itself).
 
     The times in here are the program's own, shortened (-Pace): it looks every second, a saved file has to stand still
     for 2 seconds, 6 seconds pass between two sends, and a failed send is tried again after 3. No check rests on this
@@ -995,6 +995,64 @@ def check_background(r):
         second = tool_copy(SRC, p.at("drives/D/Uploader two"))
         code, out, reqs = p.run(tool=second)
         assert "ran from another copy" in out and os.path.normcase(watch_text(p)).find(os.path.normcase(second)) > 0, out
+
+        # 47. "Automatic sending on or off" started before the first "Send my data": nobody has been asked yet whether
+        #     this may send at all. So a yes to automatic sending brings that question, with what is sent and where it
+        #     goes. A no to it leaves automatic sending off and says why; a yes is kept, and the part that stays sends.
+        #     (1.2.1 and 1.4.0 before this mend set it up without that yes: then every look of the part that stays
+        #     started a run that ended at once, a new PowerShell each time, and nothing was ever sent or said.)
+        p = pc()
+        p.save(digest)
+        code, out, reqs = p.run("-Setup", "-Answer", "ynn")
+        flat = " ".join(out.split())   # (the window's lines break where they like)
+        assert code == 0 and "This sends the data the guide collected" in flat and "count the data as public" in flat, "test 47, what is said before the question:\n" + out
+        assert "Automatic sending stays off: nothing is sent without your yes to that." in flat, "test 47, a no to sending:\n" + out
+        mem = p.remembered()
+        assert "consent" not in mem and "auto" not in mem and not os.path.exists(p.lnk) and not stays(p) and not reqs, "test 47, a no to sending: %s\n%s" % (mem, out)
+        code, out, reqs = p.run("-Setup", "-Answer", "yyn")
+        flat = " ".join(out.split())
+        assert code == 0 and "This sends the data the guide collected" in flat and "Automatic sending is on." in flat and "running now, in the background" in flat, \
+            "test 47, a yes to sending:\n" + out
+        mem = p.remembered()
+        assert mem.get("consent") == "1" and mem.get("auto") == "1" and p.shortcut() and stays(p), "test 47, a yes to sending: %s" % mem
+        until("test 47: what the saved file has is sent by itself", lambda: sends() == 1 and sent_digest() == digest)
+        assert answers(Form.seen) == one, "test 47: something else was sent"
+        idle()
+        code, out, reqs = p.run("-Setup", "-Answer", "yn")   # who has said that yes is not asked again
+        assert "This sends the data" not in out and "running now, in the background" in out, "test 47, asked a second time:\n" + out
+
+        # 48. switched on by 1.2.1 or older before anybody was asked: automatic sending is on in the notes, the yes to
+        #     sending is not. The part that stays starts no run at all, and its file says what it waits for. "Send my
+        #     data" asks; after the yes the part that stays sends by itself.
+        waits = 'it waits for your yes to sending, which "Send my data" asks for when it has something to send'
+        p = pc(auto="1")
+        p.save(digest)
+        p.run("-Auto", launcher=True)   # as at sign-in
+        until("test 48: it stays", lambda: stays(p))
+        n = stays(p)["pid"]
+        seen_at = p.remembered().get("autoseen")   # (every run that is started by itself writes the second it ran in)
+        said, looked, began = set(), [], time.time()
+        while len(looked) < 5:   # for four more of its looks: what its file says, read as often as this computer can
+            assert time.time() - began < PATIENCE, "test 48: the part that stays did not look five times within %d s:\n%s" % (PATIENCE, watch_text(p) or "nothing stays")
+            w = stays(p) or {}
+            if w.get("says"):
+                said.add(w["says"])
+            if w.get("looked") and w["looked"] not in looked:
+                looked.append(w["looked"])
+            time.sleep(0.05)
+        assert said <= {"it has just started", waits} and waits in said, "test 48: without the yes to sending the part that stays said: %s" % sorted(said)
+        assert p.remembered().get("autoseen") == seen_at, "test 48: a run was started by itself although nobody has said yes to sending"
+        assert not [l for l in started_here(p.top, lines=True) if "-Watched" in l], "test 48: a run of the part that stays is going: %s" % started_here(p.top, lines=True)
+        assert not Form.seen and stays(p)["pid"] == n, "test 48: something was sent without the yes, or the part that stays is another one"
+        code, out, reqs = p.run("-Answer", "n")
+        flat = " ".join(out.split())
+        assert waits in flat and "This sends the data the guide collected" in flat and "Nothing was sent" in flat and not reqs, "test 48, by hand, a no:\n" + out
+        assert "consent" not in p.remembered() and stays(p)["pid"] == n, "test 48, by hand, a no: %s" % p.remembered()
+        code, out, reqs = p.run("-Answer", "y")
+        assert code == 0 and answers(reqs) == one and p.remembered().get("consent") == "1", "test 48, by hand, a yes: %d\n%s" % (code, out)
+        p.save("bbbb48")
+        until("test 48: after the yes the part that stays sends by itself", lambda: sent_digest() == "bbbb48")
+        assert stays(p)["pid"] == n, "test 48: the part that stays is another one"
 
         # 34. the program on a network folder (this PC's own, by its network name, where Windows allows that)
         p = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
@@ -1588,6 +1646,32 @@ def check_auto(r, rules):
         assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 46: not switched off")
         s.gone(n, "test 46, switched off")
         nothing_left(p, before, "test 46, switched off")
+
+        # 47. switched on before the first "Send my data", so before anybody was asked whether this may send at all
+        #     (test 47 of the Windows check has the whole of it): the question about sending itself comes first. A no
+        #     sets nothing up and says why; a yes is kept, and the part that stays sends.
+        p, s = pc()
+        p.save(digest)
+        os.makedirs(os.path.dirname(p.state), exist_ok=True)   # (the notes' folder is the notes' own, not automatic sending's)
+        before = set(listing(p.at("home")))
+        code, out, reqs = p.run("-Setup", "-Answer", "ynn")
+        flat = " ".join(out.split())
+        assert code == 0 and "This sends the data the guide collected" in flat and "count the data as public" in flat and \
+            "Automatic sending stays off: nothing is sent without your yes to that." in flat, s.told("test 47, a no to sending:\n" + out)
+        mem = p.remembered()
+        assert "consent" not in mem and "auto" not in mem and set_up(p) == [] and not s.now() and not reqs, s.told("test 47, a no to sending: %s %s" % (mem, set_up(p)))
+        nothing_left(p, before, "test 47, a no to sending")
+        code, out, reqs = p.run("-Setup", "-Answer", "yyn")
+        flat = " ".join(out.split())
+        assert code == 0 and "This sends the data the guide collected" in flat and "Automatic sending is on." in flat and "It is running now, in the background." in flat, \
+            s.told("test 47, a yes to sending:\n" + out)
+        assert p.remembered().get("consent") == "1" and p.remembered().get("auto") == "1" and s.now(), s.told("test 47, a yes to sending: %s" % p.remembered())
+        s.until("test 47, the part that stays sends", lambda: sent_digest() == digest)
+        n = s.pid()
+        s.idle()
+        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 47: not switched off")
+        s.gone(n, "test 47, switched off")
+        nothing_left(p, before, "test 47, switched off")
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()

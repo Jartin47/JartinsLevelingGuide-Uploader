@@ -126,6 +126,8 @@ Automatic sending
 Nothing of this is set up before you say yes to "Send new data by itself after you play?". With your yes the
 program stays running in the background, from that moment and again from each sign-in. It is set up for you
 alone, inside your own folder. It never asks for an administrator or a password, on none of the three systems.
+Nothing is ever sent without your yes to sending itself ("Send it?"). If you start "Automatic sending on or
+off" before "Send my data" has asked you that, it asks then, and with a no automatic sending stays off.
 What it does there:
 - It watches one thing: the time and size of the guide's saved file (JartinsLevelingGuide.lua in the game's WTF
   folder), every 45 seconds. The game writes that file at each logout and /reload.

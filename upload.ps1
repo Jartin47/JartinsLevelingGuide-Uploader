@@ -1807,6 +1807,52 @@ function Tell-Idle($state) {
   Say ''
 }
 
+# What is sent and where it goes: said before the one question without whose yes nothing is ever sent.
+function Tell-Sending([string]$hostName) {
+  $at = ''
+  if ($hostName -ne '') { $at = ' at ' + $hostName }
+  Say 'This sends the data the guide collected to the guide''s author, to make the guide better for everyone:'
+  Say 'quest givers, turn-in NPCs, quest levels, objective spots, flight masters and flight paths, docks, zone'
+  Say 'map placement and dungeon drops. Yours, and what other copies of the guide passed to yours in game,'
+  Say 'under random install ids. No character names, account names, chat, gear or passwords.'
+  Say ''
+  Say ('It goes to a form' + $at + ' that the author owns. The answers are kept in a sheet that can be read')
+  Say 'by anyone who has its address, so count the data as public. The site sees your internet address, as any'
+  Say 'web page does; the author does not.'
+  Say ''
+}
+
+function Form-Host {   # the site the form is on, as the player is told it
+  $u = $Endpoint
+  if ($u -eq '') { $u = $FormUrl }
+  try { return [string]([System.Uri]$u).Host } catch { return '' }
+}
+
+# Switches automatic sending off: the notes say so, what starts it at sign-in is taken away, and the part that stays
+# is told to end. $true when nothing of it runs any more; $false when it is still busy with a send (then it ends,
+# and on a Mac and on Linux takes away the rest, as soon as that is done).
+function End-AutoStart($state) {
+  # a Mac and Linux: what was set up goes as well, the file that starts it and on a Mac the copy in the Library
+  $had = ($OS -ne 'Windows') -and ($state['auto'] -eq '1' -or [System.IO.File]::Exists((Entry-Path)) -or (Read-Watch))
+  if ($OS -eq 'Windows') { Set-AutoStart $false | Out-Null }
+  $state['auto'] = '0'
+  Write-State $statePath $state
+  $ended = [bool](Stop-Watch)
+  if ($OS -ne 'Windows') {
+    Set-AutoStart $false $state | Out-Null
+    Write-State $statePath $state
+    if ($ended) {   # (one that is still busy does all this itself, when it is done)
+      if ($OS -eq 'Mac') {
+        if ($had) { Forget-Job }
+        Remove-Copy $false
+      }
+      Drop-File (Watch-Hold)
+      Drop-File (Watch-End)   # (one that was told to end and was then ended by force has left it)
+    }
+  }
+  return $ended
+}
+
 function Ask-AutoStart($state) {
   Say ''
   $miss = Auto-Missing
@@ -1834,6 +1880,24 @@ function Ask-AutoStart($state) {
     Say '"Automatic sending on or off" in this folder ends it at once and takes that file away again.'
   }
   if (Ask 'Send new data by itself after you play?') {
+    # Nothing is ever sent without the yes to sending itself. "Send my data" asks for it when it has something to
+    # send. Whoever switches automatic sending on before that is asked here: else the part that stays would have
+    # nothing it may send, and the player would never be told.
+    if ($state['consent'] -ne '1') {
+      Say ''
+      Say 'Before it can send by itself, the one question this program asks before it sends anything:'
+      Tell-Sending (Form-Host)
+      if (-not (Ask 'Send it, whenever the guide has something new?')) {
+        if ($state['auto'] -eq '1' -or (Read-Watch)) { End-AutoStart $state | Out-Null }   # what was set up without that yes goes
+        $state.Remove('auto')
+        Write-State $statePath $state
+        Say 'Automatic sending stays off: nothing is sent without your yes to that. "Send my data" asks again when it'
+        Say 'has something to send.'
+        return
+      }
+      $state['consent'] = '1'
+      Write-State $statePath $state
+    }
     Choose-Home $state
     if (Set-AutoStart $true $state) {
       $state['auto'] = '1'
@@ -1861,25 +1925,7 @@ function Ask-AutoStart($state) {
       $state.Remove('auto')
     }
   } else {
-    # a Mac and Linux: what was set up goes as well, the file that starts it and on a Mac the copy in the Library
-    $had = ($OS -ne 'Windows') -and ($state['auto'] -eq '1' -or [System.IO.File]::Exists((Entry-Path)) -or (Read-Watch))
-    if ($OS -eq 'Windows') { Set-AutoStart $false | Out-Null }
-    $state['auto'] = '0'
-    Write-State $statePath $state
-    $ended = Stop-Watch
-    if ($OS -ne 'Windows') {
-      Set-AutoStart $false $state | Out-Null
-      Write-State $statePath $state
-      if ($ended) {   # (one that is still busy does all this itself, when it is done)
-        if ($OS -eq 'Mac') {
-          if ($had) { Forget-Job }
-          Remove-Copy $false
-        }
-        Drop-File (Watch-Hold)
-        Drop-File (Watch-End)   # (one that was told to end and was then ended by force has left it)
-      }
-    }
-    if ($ended) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
+    if (End-AutoStart $state) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
     else { Say 'Automatic sending is off. The part in the background is still busy and ends as soon as it is done.' }
   }
 }
@@ -2114,7 +2160,10 @@ function Run-Watch {
       $last = Last-Sent $s
       if ($last -gt $t) { $last = 0 }               # the clock was set back
       if ($next - $t -gt 3600) { $next = 0 }
-      if ($saved -eq '') { $says = 'the guide has not saved anything that it can find' }
+      # Never a run before the yes to sending itself: such a run would end at once, and the next look would start
+      # the next one, for as long as the player is signed in. (1.2.1 and older could be switched on without that yes.)
+      if ($s['consent'] -ne '1') { $says = 'it waits for your yes to sending, which "Send my data" asks for when it has something to send' }
+      elseif ($saved -eq '') { $says = 'the guide has not saved anything that it can find' }
       elseif (-not $new -and -not $left) { $says = 'nothing new since the last send' }
       elseif ($t - $still -lt $StillFor) { $says = 'the game has just saved; it sends in a moment'; $pause = $StepEvery }
       elseif ($t -lt $next) { $says = 'the last try did not work; it tries again at ' + (When $next); $pause = [Math]::Min($LookEvery, $next - $t) }
@@ -2561,15 +2610,7 @@ if ($todo.Count -eq 0) {
 
 if ($st['consent'] -ne '1') {
   if ($Auto) { Finish 0 'waited' 'Nobody has said yes to sending yet.' }   # never send before the player has said yes
-  Say 'This sends the data the guide collected to the guide''s author, to make the guide better for everyone:'
-  Say 'quest givers, turn-in NPCs, quest levels, objective spots, flight masters and flight paths, docks, zone'
-  Say 'map placement and dungeon drops. Yours, and what other copies of the guide passed to yours in game,'
-  Say 'under random install ids. No character names, account names, chat, gear or passwords.'
-  Say ''
-  Say ('It goes to a form at ' + $hostName + ' that the author owns. The answers are kept in a sheet that can be read')
-  Say 'by anyone who has its address, so count the data as public. The site sees your internet address, as any'
-  Say 'web page does; the author does not.'
-  Say ''
+  Tell-Sending $hostName
   foreach ($s in $todo) {
     Say ('Ready: install ' + $s['install'] + ', ' + $s['quests'] + ' quests, ' + $s['size'] + ' characters in ' + $s['codes'].Count + ' part(s).')
   }
