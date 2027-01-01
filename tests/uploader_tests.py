@@ -26,6 +26,9 @@ AROUND = {"Windows": "drives/C/Program Files (x86)/World of Warcraft/_forever_",
 LATER = {"Mac": "Sending by itself is not there yet on a Mac: it comes with a later version of this program.",
          "Linux": "Sending by itself is not there yet on Linux: it comes with a later version of this program."}
 START_FILES = ("Send my data.command", "Send my data.sh")
+PATIENCE = 300  # seconds: how long a check of the part that stays waits for something to happen (it goes on at once when it has)
+LONGEST = 900   # seconds: the longest such a check waits for a send that has begun
+TRIES = 5       # how often a check is played again when this computer, and not the program, was too slow for it
 # what a player gets: the files of a release's zip
 PLAYER_FILES = ("Send my data.cmd", "Automatic sending on or off.cmd") + START_FILES + ("upload.ps1", "README.txt", "LICENSE")
 
@@ -677,7 +680,9 @@ def check_background(r):
     for 2 seconds, 6 seconds pass between two sends, and a failed send is tried again after 3. No check rests on this
     computer being quick. Where a check needs something to happen in time (a file written in steps, three saves in a
     row) it measures whether that was so, and tries again when it was not. Where it needs something NOT to happen, it
-    waits for the program's own next looks instead of for a number of seconds."""
+    waits for the program's own next looks instead of for a number of seconds. Where it waits for a send, the wait is
+    long, ends as soon as the send is there, and goes on while the program's own file says that it is sending: the
+    part that stays runs at below-normal priority, and so does each send it starts."""
     reader, pid, digest, codes, one = r.reader, r.pid, r.digest, r.codes, r.one
     game, pcs = GAME["Windows"], []
 
@@ -715,20 +720,32 @@ def check_background(r):
             time.sleep(0.15)
         return None
 
-    def until(what, true, seconds=180):
-        end = time.time() + seconds
-        while time.time() < end:
+    def sending():
+        return "says=sending now" in watch_text(p)
+
+    def until(what, true, seconds=PATIENCE):
+        """Waits until it is so, and goes on at once when it is. The wait is long, and it goes on for as long as the
+        file of the part that stays says "sending now" (15 minutes at most): then the send has begun. The part that
+        stays and the sends it starts run at below-normal priority, so on a computer whose every core is busy a send
+        takes as long as the other programs leave it. That is how the program is meant to be, and no fault."""
+        began = time.time()
+        while True:
             if true():
                 return
+            waited = time.time() - began
+            if waited > seconds and not (sending() and waited < LONGEST):
+                break
             time.sleep(0.2)
-        raise AssertionError("%s: not within %d s; %s\n%s" % (what, seconds, p.remembered(), watch_text(p) or "nothing stays"))
+        raise AssertionError("%s: not within %d s; %s\n%s" % (what, waited, p.remembered(), watch_text(p) or "nothing stays"))
 
     def looks(n=2):
         """Waits until the one that stays has looked n more times. (It writes the second of each look into its file,
         and not while a send it started is still going.)"""
-        seen, end = [(stays(p) or {}).get("looked")], time.time() + 180
+        seen, began = [(stays(p) or {}).get("looked")], time.time()
         while len(seen) <= n:
-            assert time.time() < end, "the part that stays did not look %d more times within 180 s:\n%s" % (n, watch_text(p) or "nothing stays")
+            waited = time.time() - began   # (as in "until": a send that has begun is waited for)
+            assert waited < PATIENCE or (sending() and waited < LONGEST), "the part that stays did not look %d more times within %d s:\n%s" % (
+                n, waited, watch_text(p) or "nothing stays")
             v = (stays(p) or {}).get("looked")
             if v and v != seen[-1]:
                 seen.append(v)
@@ -784,7 +801,7 @@ def check_background(r):
 
         # 26. the saved file changes while it is being written: sent once, whole. No record of names in what it leaves.
         save = p.at(game + "/WTF/Account/SECRETACCT/SavedVariables/JartinsLevelingGuide.lua")
-        for n in range(3):
+        for n in range(TRIES):
             time.sleep(6)
             Form.seen[:] = []
             d = "aaaa%d1" % n
@@ -807,13 +824,13 @@ def check_background(r):
             until("what was written too slowly is sent all the same", lambda: sent_digest() == d)
             idle()
         else:
-            raise AssertionError("this computer held the test up for a second or more between two writes, three times over: "
+            raise AssertionError("this computer held the test up for a second or more between two writes, %d times over: " % TRIES +
                                  "nothing can be said about a save that is written slowly (last pause %.2f s)" % gap)
         until("a save written slowly", lambda: sent_digest() == d)
         assert answers(Form.seen) == codes, "a save written slowly: %d requests" % sends()
 
         # 27. three saves within a moment: at most two sends, and the last one is among them
-        for n in range(3):
+        for n in range(TRIES):
             Form.seen[:] = []
             time.sleep(6)
             began, ds = time.monotonic(), ["aaaa%d%d" % (n, i) for i in (2, 3, 4)]
@@ -827,7 +844,7 @@ def check_background(r):
             # that took this test longer than that to write are no "three saves within a moment".
             assert took > 4.5, "%d sends for three saves in a row (written within %.1f s)" % (sends(), took)
         else:
-            raise AssertionError("this computer took longer than 4.5 s to write three saves, three times over (last time %.1f s)" % took)
+            raise AssertionError("this computer took longer than 4.5 s to write three saves, %d times over (last time %.1f s)" % (TRIES, took))
         Form.seen[:] = []
         p.save("aaaaa5")   # and one that falls into the pause after a send: later, not never
         until("a save in the pause after a send", lambda: sent_digest() == "aaaaa5")
