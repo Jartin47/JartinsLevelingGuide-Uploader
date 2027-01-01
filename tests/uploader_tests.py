@@ -124,6 +124,9 @@ def check_files():
     assert tools == {"launchctl", "systemctl", "id", "cp"}, "the programs of the system that upload.ps1 runs: %s" % sorted(tools)
     line = re.search(r"(?m)^\$EntryLine = '([^']+)'\r?$", shipped).group(1)
     assert line == stand_ins.LINE, "the line the system is told to run is not the one tests/stand_ins.py knows:\n%s" % line
+    # (it stands in single quotes in a systemd user service: there a backslash begins an escape, % a specifier, and a
+    #  single quote would end the word; systemd.syntax, "Quoting", and systemd.unit, "Specifiers")
+    assert not set(line) & set("\\'%"), "the line the system is told to run holds a letter systemd reads in its own way: %s" % sorted(set(line) & set("\\'%"))
     assert "'%s'" % stand_ins.LABEL in shipped and "'%s'" % stand_ins.UNIT in shipped, "the names of the launch agent and of the user service are not the stand-ins' own"
     # a PowerShell that is too old (6 or older, found under the name pwsh): the window says which one it is, what is
     # needed, and how to get on. (Read in the text only: there is no such PowerShell here to run it with.)
@@ -1405,6 +1408,8 @@ def entry_words(p):
     lines = [l for l in text.split("\n") if l and not l.startswith("#")]
     assert "\r" not in text and lines[0] == "[Unit]" and lines[1].startswith("Description=") and lines[2] == "[Service]" and \
         lines[3].startswith("ExecStart=/bin/sh -c '") and lines[4:] == ["[Install]", "WantedBy=default.target"], "the user service:\n" + text
+    # (systemd.unit: the description is a short title, which systemd puts into "Started ...": no sentence, no full stop)
+    assert len(lines[1]) <= len("Description=") + 60 and not lines[1].endswith(".") and ": " not in lines[1], "the user service's description is no title: " + lines[1]
     return stand_ins.unit_words(text)
 
 
@@ -1434,7 +1439,7 @@ def check_entry(p, folder, pace=None):
         assert os.path.lexists(p.link), "the user service is not switched on: no link in default.target.wants"
     if not WINDOWS:
         mode = os.stat(p.entry).st_mode & 0o777
-        assert mode == 0o644 and os.stat(p.entry).st_uid == os.getuid(), "the file's mode is %o (the system takes no file that others may write)" % mode
+        assert mode == 0o600 and os.stat(p.entry).st_uid == os.getuid(), "the file's mode is %o, not 600 (Apple's guide to launch agents: the player's own, mode 600 or 400)" % mode
 
 
 def allowed_calls(p):

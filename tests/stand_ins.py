@@ -220,8 +220,11 @@ def launchctl(top, args):
 
 # ---------------------------------------------------------------- systemctl
 def unit_words(text):
-    """The words of a service's ExecStart line, split as systemd splits them: quotes keep a word together, and $$
-    stands for one $."""
+    """The words of a service's ExecStart line, split as systemd's own pages say it splits them (systemd.syntax,
+    "Quoting", and systemd.service, "Command lines"): a quote opens only at a word's start and keeps the word
+    together, after the closing quote comes a space or the line's end, and $$ stands for one $. What those pages
+    read in another way (a backslash, a single $ or %) or do not speak of (a quote inside a word) is refused
+    here, so that the program never writes it."""
     if "[Unit]" not in text or "[Service]" not in text or "[Install]" not in text or "\nWantedBy=default.target\n" not in text:
         raise Said(1, "Failed to start %s: Unit %s has a bad unit file setting. (the stand-in: [Unit], [Service], [Install] and WantedBy=default.target are looked for)" % (UNIT, UNIT))
     lines = [l for l in text.splitlines() if l.startswith("ExecStart=")]
@@ -232,15 +235,20 @@ def unit_words(text):
         if s[i].isspace():
             i += 1
             continue
-        word = ""
-        while i < len(s) and not s[i].isspace():
-            if s[i] in "'\"":
-                j = s.find(s[i], i + 1)
-                if j < 0:
-                    raise Said(1, "the stand-in: a quote that is not closed in ExecStart")
-                word, i = word + s[i + 1:j], j + 1
-            else:
-                word, i = word + s[i], i + 1
+        if s[i] in "'\"":
+            j = s.find(s[i], i + 1)
+            if j < 0:
+                raise Said(1, "the stand-in: a quote that is not closed in ExecStart")
+            if j + 1 < len(s) and not s[j + 1].isspace():
+                raise Said(1, "the stand-in: in ExecStart a closing quote is followed by %r; systemd wants a space or the line's end there" % s[j + 1])
+            word, i = s[i + 1:j], j + 1
+        else:
+            j = i
+            while j < len(s) and not s[j].isspace():
+                j += 1
+            word, i = s[i:j], j
+            if "'" in word or '"' in word:
+                raise Said(1, "the stand-in: ExecStart holds a quote inside the word %r; systemd's pages know a quote only at a word's start" % word)
         rest = word.replace("$$", "").replace("%%", "")
         if "$" in rest or "%" in rest or (not WINDOWS and "\\" in rest):   # systemd would read these as something else
             raise Said(1, "the stand-in: ExecStart holds a letter systemd reads in its own way, in %r" % word)

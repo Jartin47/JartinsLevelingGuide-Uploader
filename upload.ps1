@@ -1602,9 +1602,10 @@ function Entry-Text([string]$dir) {
     elseif ($w -match '^[A-Za-z0-9_./-]+$') { $line += $w }
     else { $line += ('"' + $w + '"') }
   }
+  # (Description is the service's name as systemd shows it, in "Started ..." for one: a title, not a sentence.)
   $L = @('# Jartin''s Leveling Guide, the uploader: starts its automatic sending at sign-in.',
     '# "Automatic sending on or off" in the uploader''s folder takes this file away.',
-    '[Unit]', 'Description=Jartin''s Leveling Guide: sends the guide''s data after you play', '',
+    '[Unit]', 'Description=Jartin''s Leveling Guide uploader (automatic sending)', '',
     '[Service]', ('ExecStart=' + ($line -join ' ')), '', '[Install]', 'WantedBy=default.target')
   return ($L -join "`n") + "`n"
 }
@@ -1622,11 +1623,13 @@ function Make-Dirs([string]$dir) {
 function Drop-File([string]$path) { try { [System.IO.File]::Delete($path) } catch { } }
 function Drop-Dir([string]$path) { try { [System.IO.Directory]::Delete($path) } catch { } }   # only a folder with nothing in it goes
 
-# The player may write the file, everybody may read it. (launchd takes no file that others may write.)
+# Only the player may read and write the file. (Apple's guide to launch agents: such a file must not be writable
+# for the group or for others, "file mode set to 600 or 400". The file names the player's folders, and only the
+# player's own launchd or systemd has to read it: so it is the same on Linux, where systemd's pages name no mode.)
 function Own-Mode([string]$file) {
   if ($OnWindows) { return }
-  try { [System.IO.File]::SetUnixFileMode($file, [System.IO.UnixFileMode]'UserRead, UserWrite, GroupRead, OtherRead') }   # PowerShell 7.3 and later
-  catch { try { & chmod 644 $file 2>$null } catch { } }
+  try { [System.IO.File]::SetUnixFileMode($file, [System.IO.UnixFileMode]'UserRead, UserWrite') }   # PowerShell 7.3 and later
+  catch { try { & chmod 600 $file 2>$null } catch { } }
 }
 
 # Can a file in the folder with the notes be held so that no second program gets it? That is how there is never more

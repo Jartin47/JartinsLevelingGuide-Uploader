@@ -265,7 +265,9 @@ def steps(r, version, say, go):
         # ---- 2. switched on, as a player does it: the start file, a yes. The system starts the part that stays.
         r.begin(2, "switched on")
         first = r.on()
-        r.must(os.path.isfile(r.entry) and os.stat(r.entry).st_mode & 0o777 == 0o644 and os.stat(r.entry).st_uid == os.getuid(), "the file is not there, or not the user's own with mode 644")
+        r.must(os.path.isfile(r.entry), "the file is not there: " + r.entry)
+        r.must(os.stat(r.entry).st_mode & 0o777 == 0o600 and os.stat(r.entry).st_uid == os.getuid(),
+               "the file is not the user's own with mode 600: mode %o, owner %d, this user %d" % (os.stat(r.entry).st_mode & 0o777, os.stat(r.entry).st_uid, os.getuid()))
         r.must(MAC or os.path.islink(r.link), "the user service is not switched on: systemctl made no link in default.target.wants")
         if MAC:
             lint = sh("plutil", "-lint", r.entry)

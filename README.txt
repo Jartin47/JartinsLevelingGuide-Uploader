@@ -172,7 +172,8 @@ Automatic sending: what a yes sets up on Windows
     cannot tell such a copy from a folder you put there yourself. The window asks: "An older copy of this
     program lies in ... Delete it too?" Only if you type y is it deleted, by the same rule: the files named
     above, and the folder when nothing else is in it. With n, with Enter alone, or if you close the window,
-    it stays, and the next n to automatic sending asks again. The window does not ask when it was started
+    it stays, and the next n to automatic sending asks again. If Windows did not let a part of it go after
+    your y, the next n deletes the rest without asking again. The window does not ask when it was started
     in that very folder. Only a window ever asks: the start at sign-in and the part that stays never do, and
     never delete such a folder.
 - If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes, and
@@ -181,9 +182,10 @@ Automatic sending: what a yes sets up on Windows
 
 Automatic sending: what a yes sets up on a Mac
 - One file in your own folder: Library/LaunchAgents/com.github.jartin47.jartinslevelingguide-uploader.plist
-  (and the folder LaunchAgents, if your Library had none). It is a "launch agent" of your user alone. It tells
-  the Mac to start the part that stays at each sign-in: it names /bin/sh, upload.ps1 in this folder, and the
-  PowerShell 7 that was used. The Mac is told of the file at once, so the part that stays runs from your yes on.
+  (and the folder LaunchAgents, if your Library had none). It is a "launch agent" of your user alone, and only
+  you can read or change it. It tells the Mac to start the part that stays at each sign-in to its desktop: it
+  names /bin/sh, upload.ps1 in this folder, and the PowerShell 7 that was used. The Mac is told of the file at
+  once, so the part that stays runs from your yes on.
 - The Mac may show a notice that "sh" can now run in the background, and it lists it in System Settings, General,
   Login Items. That is this program. If you switch it off there, automatic sending no longer starts.
 - Only when this folder is in Desktop, Documents or Downloads, in iCloud Drive or a folder of that kind, or on
@@ -216,12 +218,15 @@ Automatic sending: what a yes sets up on a Mac
 Automatic sending: what a yes sets up on Linux
 - One file in your home folder: .config/systemd/user/jartinslevelingguide-uploader.service (under the folder
   XDG_CONFIG_HOME names, if that is set), and the folders on the way to it when they were not there. It is a
-  "systemd user service": it names /bin/sh, upload.ps1 in this folder, and the PowerShell 7 that was used.
+  "systemd user service", and only you can read or change it: it names /bin/sh, upload.ps1 in this folder, and
+  the PowerShell 7 that was used.
 - One link beside it, default.target.wants/jartinslevelingguide-uploader.service. Your systemd makes it when it
   is told to switch the service on (systemctl --user enable), and it is what starts the service at sign-in.
 - The service is started at once, so the part that stays runs from your yes on.
 - Nothing is changed outside your home folder, and nothing for other users: no sudo, no service of the system,
-  no "linger". So it runs while you are signed in, and ends when you sign out.
+  no "linger". So it runs while you are signed in, and ends when you sign out. Signed in any way counts for
+  systemd, at a text console or from another computer too. (If "linger" is on for your user already, which
+  this program never does, systemd starts it when the computer starts and keeps it after you sign out.)
 - It needs systemd with its part for your own programs (systemctl --user), which most desktop systems have.
   Where that is missing, the program says that sending by itself is not possible here, and does not ask.
 - A folder name with one of the letters " \ % $ in it cannot be written into such a file. The program says so
