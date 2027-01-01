@@ -320,21 +320,25 @@ def started_here(top, lines=False):
     return found if lines else [l.split(" ")[0] for l in found]
 
 
-LATE = []   # what end_all found only when it looked a second time: started while the others were being ended
+LATE = []   # what end_all found only when it looked again: started while the others were being ended
 
 
 def end_all(top):
-    """Ends what a test left running in its folder (nothing, when all went well). Gives what it ended: a line each,
-    the number and the command line."""
-    ended = []
-    for again in range(5):   # (what is ended may have started another a moment before)
+    """Ends what a test left running in its folder (nothing, when all went well), and waits until it is gone: a
+    program that was ended by force still stands in the system's list for a moment. Gives what it ended: a line
+    each, the number and the command line."""
+    ended, known = [], set()
+    for again in range(20):
         left = started_here(top, lines=True)
         if not left:
             break
         for l in left:
-            subprocess.run(["taskkill", "/F", "/PID", l.split(" ")[0]] if WINDOWS else ["kill", "-9", l.split(" ")[0]], capture_output=True)
-        ended += left
-        if again:
-            LATE.extend(left)
+            n = l.split(" ")[0]
+            subprocess.run(["taskkill", "/F", "/PID", n] if WINDOWS else ["kill", "-9", n], capture_output=True)
+            if n not in known:
+                known.add(n)
+                ended.append(l)
+                if again:
+                    LATE.append(l)
         time.sleep(0.5)
     return ended
