@@ -226,8 +226,10 @@ def check(say=print):
     server, url = serve()
     r = Real(url, made_up_blob())
     version = re.search(r"(?m)^\$Version = '([\d.]+)'", io.open(os.path.join(SRC, "upload.ps1"), encoding="ascii").read()).group(1)
+    go = harness.GoOn(say, after=lambda: reset(r))
+    go.where = "real-auto on %s, with %s %s" % ((SYSTEM,) + harness.edition())
     try:
-        return steps(r, version, say)
+        return steps(r, version, say, go)
     except AssertionError:
         raise
     except Exception as e:   # what no step expected is said like a step that failed: with the system, the step and what the program wrote
@@ -236,7 +238,10 @@ def check(say=print):
         clean_up(r, server)
 
 
-def steps(r, version, say):
+def steps(r, version, say, go):
+    """The steps. Step 1 is what all others stand on. After it they come in stretches that each begin with automatic
+    sending switched off and leave it so: where the run goes on after a failure (JLG_TESTS_GO_ON=1, see
+    harness.GoOn), a stretch that failed is cleaned up after (reset) and the next one is run all the same."""
     if True:
         # ---- 1. the machine as it is: nothing of this program is set up, and the system can be asked
         r.begin(1, "the machine as it is")
@@ -256,6 +261,7 @@ def steps(r, version, say):
         r.remember(consent="1")
         r.done(say, "folders to be made for the file: %s" % (r.made or "none"))
 
+    with go.case('steps 2 to 9 (switched on, what was there is sent, never a second one, a save, ended by force, a sign-in, another version, switched off)'):
         # ---- 2. switched on, as a player does it: the start file, a yes. The system starts the part that stays.
         r.begin(2, "switched on")
         first = r.on()
@@ -361,9 +367,11 @@ def steps(r, version, say):
         r.must(not Form.seen, "something was sent although it was switched off")
         r.done(say)
 
+    with go.case('steps 10 and 11 (switched off while a send is going; "off" in the notes)'):
         # ---- 10. switched off while a send is going: there is one run at a time, so the window says to wait, and nothing
         #          is changed. The send is finished.
         r.begin(10, "switched off while a send is going")
+        r.save("eeee10")   # (a save of its own, so that there is something to send whatever came before)
         Form.hold.clear()
         try:
             n = r.on()
@@ -377,7 +385,7 @@ def steps(r, version, say):
         if took < 100:   # (the form holds a send for 120 seconds at most)
             r.must(code == 2 and "This program is already running, perhaps sending by itself just now." in out, "switched off while a send is going (%d s): ended with %d" % (took, code))
             r.must(there == (True, "1", n), "a run that was told to wait changed something: %s" % (there,))
-        r.until("the send that was going is finished", lambda: r.sent() == "eeee03")
+        r.until("the send that was going is finished", lambda: r.sent() == "eeee10")
         r.done(say, "" if took < 100 else "this machine took %d s for the run that switches it off, so the send was over by then" % took)
 
         # ---- 11. the notes say "off" and nobody told the part that stays to end (so it is when a run by hand switched it
@@ -394,6 +402,7 @@ def steps(r, version, say):
         r.nothing_left()
         r.done(say)
 
+    with go.case('step 12 (the program is gone while it stays)'):
         # ---- 12. the program's folder is gone and nobody switched it off: the part that stays ends and takes its file away
         r.begin(12, "the program is gone while it stays")
         n = r.on()
@@ -405,6 +414,7 @@ def steps(r, version, say):
         os.rename(r.tool + " gone", r.tool)
         r.done(say)
 
+    with go.case('step 13 (the program is gone at the next start)'):
         # ---- 13. the program's folder is gone and nothing of it runs: when the system starts the file's line, the line
         #          takes the file away
         r.begin(13, "the program is gone at the next start")
@@ -425,6 +435,7 @@ def steps(r, version, say):
         r.nothing_left()
         r.done(say)
 
+    with go.case('step 14 (a disk that keeps no hold on a file)'):
         # ---- 14. a disk that keeps no hold on a file (played by telling PowerShell's own machinery to keep none):
         #          said, nothing is asked, nothing is set up
         r.begin(14, "a disk that keeps no hold on a file")
@@ -434,6 +445,7 @@ def steps(r, version, say):
         r.must(not os.path.exists(r.entry) and r.remembered().get("auto") != "1" and not r.stays(), "something was set up all the same")
         r.done(say)
 
+    with go.case("step 15 (a Mac: a copy in the Library, PowerShell and all)"):
         downloads = MAC
         if MAC:
             try:
@@ -477,7 +489,42 @@ def steps(r, version, say):
             finally:
                 r.env = r.env_
             r.done(say)
-        return "real-auto passed on %s with %s %s: the system's own tools started the part that stays, started it anew, and forgot it" % ((SYSTEM,) + harness.edition())
+    if go.bad:   # (only in a run that goes on after a failure: JLG_TESTS_GO_ON=1)
+        raise go.failed("real-auto on %s with %s %s" % ((SYSTEM,) + harness.edition()))
+    return "real-auto passed on %s with %s %s: the system's own tools started the part that stays, started it anew, and forgot it" % ((SYSTEM,) + harness.edition())
+
+
+def reset(r):
+    """In a run that goes on after a failure: whatever the failed stretch left is taken away, by the program itself
+    and then by hand, and the notes are as step 1 left them. The test's own folders and the saved file stay."""
+    Form.hold.set()
+    gone = r.tool + " gone"
+    if os.path.isdir(gone) and not os.path.exists(r.tool):
+        os.rename(gone, r.tool)
+    if os.path.isfile(os.path.join(r.tool, "Send my data.sh")) and (os.path.lexists(r.entry) or r.stays() or r.remembered().get("auto") == "1"):
+        r.run("-Setup", "-Answer", "nn")
+    if MAC:
+        sh("launchctl", "bootout", "gui/%s/%s" % (r.uid, NAME))
+    elif os.path.lexists(r.entry) or os.path.lexists(r.link):
+        sh("systemctl", "--user", "disable", "--now", NAME)
+    for f in (r.entry, r.link):
+        if os.path.lexists(f):
+            os.remove(f)
+    if not MAC:
+        sh("systemctl", "--user", "daemon-reload")
+    for line in r.running():
+        subprocess.run(["kill", "-9", line.split()[0]])
+    for f in (r.state + ".watch", r.state + ".watch.one", r.state + ".watch.end", r.state + ".probe"):
+        if os.path.lexists(f):
+            os.remove(f)
+    shutil.rmtree(r.copy, ignore_errors=True)
+    for d in getattr(r, "made", []):   # the folders the program made for its file, the deepest first
+        try:
+            os.rmdir(d)
+        except OSError:
+            pass
+    r.remember(consent="1")
+    Form.seen[:] = []
 
 
 def clean_up(r, server):

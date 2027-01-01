@@ -2,6 +2,9 @@
 # on Linux. It reads this repository and nothing more: no secret, no token with rights to write, and no action
 # of anybody's. The files of the commit are fetched with git itself.
 # A step that fails says which system, which part and step, and what the program wrote.
+# One failure does not hide the rest: JLG_TESTS_GO_ON=1 has the tests go on after a failure (tests/run.py says
+# how), every later step is run whether an earlier one failed or not, and the last step of a machine names all of
+# its failures once more. A machine with a failure still ends as failed.
 name: tests
 
 on:
@@ -10,6 +13,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  JLG_TESTS_GO_ON: "1"
 
 jobs:
   windows:
@@ -39,8 +45,18 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
+          echo "JLG_TESTS_FAILURES=${RUNNER_TEMP}/jlg-tests-failures.txt" >> "$GITHUB_ENV"
       - name: Run the tests
         run: python -X utf8 tests/run.py
+      - name: Every failure on this machine, named once more
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -s "$JLG_TESTS_FAILURES" ]; then
+            echo "FAILED. The steps above went on after each failure, and these are all of them:"
+            cat "$JLG_TESTS_FAILURES"
+            exit 1
+          fi
+          echo "No test named a failure. (A step that failed without naming one says why in its own output.)"
 
   mac-and-linux:
     name: ${{ matrix.name }}
@@ -68,6 +84,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
+          echo "JLG_TESTS_FAILURES=${RUNNER_TEMP}/jlg-tests-failures.txt" >> "$GITHUB_ENV"
       - name: Run the tests with the PowerShell 7 this machine has
         run: |
           if command -v pwsh >/dev/null 2>&1; then
@@ -83,7 +100,7 @@ jobs:
       # workflow's and that one test's business on a machine that is thrown away afterwards. The program itself
       # never asks for an administrator (tests/uploader_tests.py looks for that in its text).
       - name: "Linux only: start this user's own systemd, as a sign-in does"
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           sudo loginctl enable-linger "$(id -un)"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -103,14 +120,25 @@ jobs:
       # release on github.com into a temporary folder, checks it against the fingerprint it carries, and starts it.
       # (On a machine without a PowerShell of its own, the step after this one is run here as well, with that one.)
       - name: Let the start file fetch PowerShell 7, and run the tests with that one
+        if: ${{ !cancelled() }}
         run: python3 -X utf8 tests/run.py real-fetch
       # Automatic sending for real: the Mac's launchd or Linux's systemd starts the part that stays, for the user
       # these tests run as, in that user's own folder, and the program takes all of it away again. Nothing of it
       # reaches the internet: the form is a web server on this machine.
       - name: Let the system itself start automatic sending, and take it away again
+        if: ${{ !cancelled() }}
         run: |
           if command -v pwsh >/dev/null 2>&1; then
             python3 -X utf8 tests/run.py real-auto
           else
             echo "This machine has no PowerShell 7 of its own: the step before ran this with the one the start file fetched."
           fi
+      - name: Every failure on this machine, named once more
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -s "$JLG_TESTS_FAILURES" ]; then
+            echo "FAILED. The steps above went on after each failure, and these are all of them:"
+            cat "$JLG_TESTS_FAILURES"
+            exit 1
+          fi
+          echo "No test named a failure. (A step that failed without naming one says why in its own output.)"

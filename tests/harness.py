@@ -9,7 +9,7 @@ and the script looks at nothing outside that folder.
 The PowerShell is named from outside, by the environment variable JLG_POWERSHELL: a program's name or its whole path.
 Without it, it is Windows PowerShell ("powershell.exe") on Windows and PowerShell 7 ("pwsh") elsewhere.
 """
-import http.server, io, json, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, urllib.parse
+import http.server, io, json, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, traceback, urllib.parse
 
 import stand_ins
 
@@ -31,6 +31,85 @@ QUIET = {"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
 WINDOWS_WORDS = ("Windows", "Task Manager", ".cmd", "this PC", "the PC", "Explorer", "Startup", "shortcut")
 # What a request must never say: which system it comes from, or which PowerShell.
 TELLTALE = ("windows", "win32", "win64", "wow64", "linux", "ubuntu", "darwin", "macos", "mac os", "macintosh", "powershell", "pwsh", "microsoft", ".net")
+
+
+def go_on():
+    """Whether a run goes on after a failure. Only where the environment says so: JLG_TESTS_GO_ON=1, which GitHub's
+    workflow sets, so that one round there shows everything that fails and not only the first of it. Anywhere else
+    the first failure ends the run, as it always did."""
+    return os.environ.get("JLG_TESTS_GO_ON") == "1"
+
+
+class Failed(AssertionError):
+    """What a run that went on after a failure says at its end: every failure, by name. `names` has a line each."""
+    def __init__(self, text, names):
+        AssertionError.__init__(self, text)
+        self.names = list(names)
+
+
+def place(tb):
+    """Where in the tests a failure came from, the innermost place first: "uploader_tests.py, line 2045, in check_mac"."""
+    frames = [f for f in traceback.extract_tb(tb) if os.path.dirname(os.path.abspath(f.filename)) == HERE]
+    return " < ".join("%s, line %d, in %s" % (os.path.basename(f.filename), f.lineno, f.name) for f in reversed(frames)) or "outside the tests' own files"
+
+
+class GoOn:
+    """Keeps what failed in a run that goes on after a failure.
+
+        with go.case("test 42"):
+            ...
+
+    Without JLG_TESTS_GO_ON=1 such a stretch is run as if the "with" were not there: what fails in it ends the run.
+    With it, the failure is said at once and kept, `after` is called (it ends what the stretch left running), and
+    the run goes on behind the stretch. A stretch must stand for itself: what comes behind it uses nothing that was
+    made inside it."""
+    def __init__(self, say=None, after=None):
+        self.on, self.bad, self.where, self.say, self.after = go_on(), [], "", say or (lambda text: None), after
+
+    def case(self, what):
+        return Case(self, what)
+
+    def keep(self, what, e):
+        """One failure: its name (where it was, in words and by file and line) and everything it said."""
+        if isinstance(e, AssertionError):
+            text = str(e)
+        else:   # not a check that failed: the test itself stopped
+            text = "the test itself stopped: %s: %s\n%s" % (type(e).__name__, e, "".join(traceback.format_exception(type(e), e, e.__traceback__)).rstrip())
+        name = "%s (%s)" % (", ".join(x for x in (self.where, what) if x) or "the tests", place(e.__traceback__))
+        self.bad.append((name, text))
+        self.say("FAILED in %s:\n%s\n  The run goes on (JLG_TESTS_GO_ON=1); every failure is named once more at the end." % (name, text))
+        if self.after:
+            try:
+                self.after()
+            except Exception as x:
+                self.say("  (while ending what the failed stretch left: %s: %s)" % (type(x).__name__, x))
+
+    def names(self):
+        return [name for name, text in self.bad]
+
+    def failed(self, what, passed=None):
+        """The failure to raise at the end of a run that went on: every failure by name and with its first line."""
+        lines = ["%d FAILURE(S) in %s. The run went on after each (JLG_TESTS_GO_ON=1); what each one said stands above, where it happened." % (len(self.bad), what)]
+        for i, (name, text) in enumerate(self.bad):
+            first = (text.strip().splitlines() or [""])[0]
+            lines.append("  %d. %s\n     %s" % (i + 1, name, first[:400]))
+        if passed is not None:
+            lines.append("  Passed: %s." % ("; ".join(passed) or "nothing"))
+        return Failed("\n".join(lines), ["%s: %s" % (what, name) for name in self.names()])
+
+
+class Case:
+    def __init__(self, go, what):
+        self.go, self.what = go, what
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb):
+        if e is None or not self.go.on or not isinstance(e, Exception):
+            return False   # nothing failed, or the run does not go on: as if the "with" were not there
+        self.go.keep(self.what, e)
+        return True
 
 
 def powershell():

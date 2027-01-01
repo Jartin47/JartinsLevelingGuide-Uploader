@@ -42,6 +42,12 @@ class Round:
         assert len(self.codes) >= 2 and all(c.startswith("JLG1." + self.pid + ".") for c in self.codes), "the codes look wrong"
         self.one, self.tmp, self.url, self.reader, self.count = self.codes[:1], tmp, url, reader, 0
         self.sent, self.combat = [], []   # what the form got: the data codes of test 2, a record of combat numbers of test 19
+        self.go = harness.GoOn()          # what failed, in a run that goes on after a failure (JLG_TESTS_GO_ON=1)
+
+    def case(self, what):
+        """A stretch of a check that stands for itself: see harness.GoOn. Without JLG_TESTS_GO_ON=1 it is run as if
+        the "with" were not there."""
+        return self.go.case(what)
 
     def pc(self, rules="Windows", url=None, **kw):
         self.count += 1
@@ -128,6 +134,15 @@ def check_files():
     # the part that stays: the new text goes over the old one, and only then the file is cut to its length
     write = function_text("Write-Watch")
     assert 0 < write.index(".Write(") < write.index(".SetLength(") and "SetLength(0)" not in write, "Write-Watch empties its file before it writes"
+    # GitHub's workflow (it is in the repository, not in a player's folder): it may read the repository and nothing
+    # more, names no secret and nobody's action, and has its tests go on after a failure
+    flow = os.path.join(SRC, ".github", "workflows", "tests.yml")
+    if os.path.isfile(flow):
+        text = io.open(flow, encoding="utf-8").read().replace("\r\n", "\n")
+        assert "\npermissions:\n  contents: read\n" in text and text.count("permissions:") == 1, "the workflow's rights are not \"contents: read\" alone"
+        for word in ("uses:", "secrets.", "GITHUB_TOKEN", "pull_request_target", "write-all", ": write"):
+            assert word not in text, "the workflow says %r" % word
+        assert "\nenv:\n  JLG_TESTS_GO_ON: \"1\"\n" in text, "the workflow does not have the tests go on after a failure"
     return version
 
 
@@ -1307,471 +1322,481 @@ def check_auto(r, rules):
 
     sends = lambda: len(Form.seen)
     try:
-        # 35. switched on: the file is made, the system is asked to start it, it runs, and it sends what was there
-        p, s = pc(consent="1")
-        save = p.save(digest)
-        before = set(listing(p.at("home")))
-        code, out, reqs = p.run("-Setup", "-Answer", "yn")
-        assert code == 0 and "Automatic sending is on." in out and "It is running now, in the background." in out and s.now(), s.told("test 35, switched on: %d\n%s" % (code, out))
-        flat = " ".join(out.split())   # (the window's lines break where they like)
-        assert ("Library/LaunchAgents" in flat and "Activity Monitor" in flat) if mac else ("systemd user service" in flat and ".config/systemd/user" in flat), \
-            "test 35: the window does not say what is set up where:\n" + out
-        check_entry(p, p.tool, "1,1,2,6,3")
-        first = s.pid()
-        assert p.system("state") == {name: int(first)}, s.told("test 35: what the system started is not what stays")
-        assert same_file(s.now()["dir"], p.tool) and s.now()["version"] == version, s.told("test 35: which program stays")
-        s.until("test 35, what was there when it started is sent", lambda: sends() == 1 and sent_digest() == digest)
-        assert answers(Form.seen) == one, "test 35: something else was sent"
-        check_request(Form.seen[0], p.top)
-        s.looks(1)
-        code, out, reqs = p.run()   # (this empties the form's list)
-        assert "Automatic sending is running in the background, since" in out and "It last looked at" in out and not reqs and "Repaired" not in out, s.told("test 35, by hand while it runs:\n" + out)
-        assert s.pid() == first, s.told("test 35: a run by hand started another one")
-        if not mac:   # the game's folder is in the notes: the system's own start does not know the window's settings
-            assert same_file(p.remembered().get("folder", ""), p.at(game)), "test 35: the game's folder was not kept: %s" % p.remembered()
-        # a second one ends itself
-        done = subprocess.run(p.command("-Watch"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
-        assert done.returncode == 0 and done.stdout.strip() == "" and s.pid() == first, s.told("test 35, a second one: %d %r" % (done.returncode, done.stdout))
-        if not WINDOWS:
-            private_folder(os.path.dirname(p.state))
-        allowed_calls(p)
-
-        # 36. the game saves: sent once, whole; and nothing more while nothing changes
-        Form.seen[:] = []
-        io.open(save, "w", encoding="utf-8", newline="").write(saved_file(pid, "cccc01", codes, quests=901))
-        s.until("test 36, a save is sent", lambda: sent_digest() == "cccc01")
-        s.idle()
-        s.looks(2)
-        assert answers(Form.seen) == codes, s.told("test 36: %d requests for one save" % sends())
-
-        # 37. a sign-in: the system starts it, by the file alone and without anything of a window's
-        p.system("login")
-        s.until("test 37, the one from before the sign-in is gone", lambda: not stand_ins.alive(first))
-        s.until("test 37, the system started it at sign-in", lambda: (s.now() or {}).get("looked") and s.pid() != first)
-        second = s.pid()
-        assert p.system("state") == {name: int(second)}, s.told("test 37: what the system started is not what stays")
-        Form.seen[:] = []
-        p.save("cccc02")
-        s.until("test 37, a save after the sign-in is sent", lambda: sent_digest() == "cccc02")
-
-        # 38. ended by force: the next run by hand says so, and has the system start it again
-        end_by_force(second)
-        s.until("test 38, ended by force", lambda: not stand_ins.alive(second))
-        code, out, reqs = p.run()
-        why = "It was ended in Activity Monitor, or did not start at the last sign-in to this Mac." if mac else "It was ended, or did not start at the last sign-in."
-        assert "Automatic sending is on, but was not running. " + why in out and "It is running now, in the background" in out, s.told("test 38, by hand after it was ended:\n" + out)
-        assert s.pid() not in (None, second) and p.system("state") == {name: int(s.pid())}, s.told("test 38: it was not started again")
-
-        # 39. the file is gone, or (Linux) switched off, while automatic sending is on: made again, and said
-        third = s.pid()
-        s.idle()
-        os.remove(p.entry)
-        code, out, reqs = p.run()
-        what = "its file in Library/LaunchAgents" if mac else "its systemd user service"
-        assert "Automatic sending is on, but %s was gone. Repaired: it starts this copy now." % what in out, s.told("test 39, the file gone:\n" + out)
-        check_entry(p, p.tool, "1,1,2,6,3")
-        assert s.pid() == third, s.told("test 39: mending the file ended the part that stays")
-        if not mac:
-            os.remove(p.link)
-            code, out, reqs = p.run()
-            assert "Automatic sending is on, but its systemd user service was switched off. Repaired" in out, s.told("test 39, the link gone:\n" + out)
-            check_entry(p, p.tool, "1,1,2,6,3")
-        code, out, reqs = p.run()
-        assert "Repaired" not in out and "Automatic sending is running" in out, s.told("test 39: a good file was called broken:\n" + out)
-
-        # 40. another version in its place: the part that stays asks the system to start it anew, and ends
-        ps1 = os.path.join(p.tool, "upload.ps1")
-        text = io.open(ps1, encoding="ascii", newline="").read()
-        io.open(ps1, "w", encoding="ascii", newline="").write(re.sub(r"(?m)^\$Version = '[\d.]+'", "$Version = '9.9.9'", text))
-        s.until("test 40, another version in its place", lambda: (s.now() or {}).get("version") == "9.9.9")
-        s.until("test 40, the old one has ended", lambda: not stand_ins.alive(third))
-        again = ["launchctl", "kickstart", "-k", "gui/%s/%s" % (stand_ins.UID, name)] if mac else ["systemctl", "--user", "restart", "--no-block", name]
-        assert again in p.calls() and p.system("state") == {name: int(s.pid())}, s.told("test 40: the system was not asked to start it anew")
-        code, out, reqs = p.run()
-        assert "Automatic sending is running" in out and "Repaired" not in out and "another copy" not in out, s.told("test 40, by hand afterwards:\n" + out)
-
-        # 41. switched off: it ends at once, and everything that was set up is gone. Nothing more is sent.
-        s.idle()
-        n = s.pid()
-        made = set_up(p)
-        assert made and p.entry in made, "test 41: nothing was set up?"
-        code, out, reqs = p.run("-Setup", "-Answer", "nn")
-        assert code == 0 and "Automatic sending is off, and nothing of it is running." in out and not s.now(), s.told("test 41, switched off: %d\n%s" % (code, out))
-        s.gone(n, "test 41, switched off")
-        assert set_up(p) == [] and p.remembered().get("auto") == "0", s.told("test 41: still there after it was switched off: %s" % set_up(p))
-        nothing_left(p, before, "test 41, switched off")
-        allowed_calls(p)
-        Form.seen[:] = []
-        p.save("cccc03"); time.sleep(4)
-        assert not Form.seen and not started_here(p.top), s.told("test 41: sent although it was switched off")
-        p.system("login")   # ... and a sign-in starts nothing
-        time.sleep(2)
-        assert p.system("state") == {} and not started_here(p.top) and not Form.seen, s.told("test 41: a sign-in started something after it was switched off")
-        # switched on and off again without its ever running (as the other checks do, which give no times): the same
-        q, _ = pc(pace=None, consent="1")
-        before_q = set(listing(q.at("home")))
-        assert q.run("-Setup", "-Answer", "yn")[0] == 0 and set_up(q), "test 41: not switched on"
-        assert q.run("-Setup", "-Answer", "nn")[0] == 0 and set_up(q) == [], "test 41: still there after it was switched off: %s" % set_up(q)
-        nothing_left(q, before_q, "test 41, on and off without running")
-
-        # 42. switched off while a send is going. There is one run at a time, so the window says to wait, and nothing is
-        #     changed; once the send is done, switching off works and leaves nothing.
-        for n_try in range(TRIES):
+        with r.case("tests 35 to 41"):
+            # 35. switched on: the file is made, the system is asked to start it, it runs, and it sends what was there
             p, s = pc(consent="1")
-            p.save(digest)
+            save = p.save(digest)
             before = set(listing(p.at("home")))
-            Form.hold.clear()
-            try:
-                on = subprocess.run(p.command("-Setup", "-Answer", "yn"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
-                assert on.returncode == 0 and "It is running now" in on.stdout, s.told("test 42, switched on: %d\n%s" % (on.returncode, on.stdout))
-                n = s.pid()
-                s.until("test 42, a send has begun", lambda: Form.seen)
-                began = time.time()
-                off = subprocess.run(p.command("-Setup", "-Answer", "nn"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
-                took = time.time() - began
-                there = os.path.exists(p.entry), p.remembered().get("auto"), s.pid()
-            finally:
-                Form.hold.set()
-            if took < 100:
-                break
-            # the form holds a send for 120 seconds at most; a switching-off that took this computer nearly as long
-            # says nothing about a send that is still going
-            s.gone(n, "test 42, played again")
-        else:
-            raise AssertionError("this computer took longer than 100 s for one run that switches automatic sending off, %d times over (last time %d s): nothing can be said about a send that is still going" % (TRIES, took))
-        assert off.returncode == 2 and "This program is already running, perhaps sending by itself just now. Wait a minute, then run it again." in off.stdout, \
-            s.told("test 42, switched off while a send is going (%d s): %d\n%s" % (took, off.returncode, off.stdout))
-        assert there == (True, "1", n), s.told("test 42: a run that was told to wait changed something: %s" % (there,))
-        s.until("test 42, the send that was going is finished", lambda: sent_digest() == digest)
-        assert answers(Form.seen) == one, s.told("test 42: the send that was going was not finished whole")
-        s.idle()
-        code, out, reqs = p.run("-Setup", "-Answer", "nn")
-        assert code == 0 and "Automatic sending is off, and nothing of it is running." in out, s.told("test 42, switched off after the send: %d\n%s" % (code, out))
-        s.gone(n, "test 42, switched off after the send")
-        nothing_left(p, before, "test 42, switched off after the send")
-        allowed_calls(p)
-
-        # ... the notes say "off", or are gone, and nobody told the part that stays to end (so it is when a run by hand
-        #     switched it off and the part that stays did not end in time, and when the notes were deleted): it ends by
-        #     itself and takes away what was set up. Without the notes it cannot know which folders were made for its
-        #     file: those stay, empty.
-        for how in ("off in the notes", "the notes deleted"):
-            p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
-            p.save(digest)
-            before = set(listing(p.at("home")))
-            assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 42, %s: not switched on" % how)
-            n = s.pid()
-            s.idle()
-            if how == "the notes deleted":
-                os.remove(p.state)
-            else:
-                text = io.open(p.state, encoding="utf-8", newline="").read()
-                assert text.count("auto=1") == 1, "test 42: the notes do not say that automatic sending is on: " + text
-                io.open(p.state, "w", encoding="utf-8", newline="").write(text.replace("auto=1", "auto=0"))
-            s.gone(n, "test 42, " + how)
-            s.until("test 42, %s: the file that starts it is taken away" % how, lambda: not os.path.exists(p.entry) and not os.path.lexists(p.link))
-            for f in (".watch", ".watch.one", ".watch.end"):
-                assert not os.path.exists(p.state + f), s.told("test 42, %s: uploader.txt%s is left" % (how, f))
-            if how == "the notes deleted":
-                left = [f.rstrip(os.sep) for f in set(listing(p.at("home"))) - before if not f[len(p.top) + 1:].startswith(os.path.join(*p.notes.split("/")))]
-                chain = [os.path.dirname(p.entry)]
-                while os.path.dirname(chain[-1]).startswith(p.at("home") + os.sep):
-                    chain.append(os.path.dirname(chain[-1]))
-                assert all(f in chain and os.path.isdir(f) for f in left), s.told("test 42, the notes deleted: more is left than the folders made for the file: %s" % sorted(left))
-            else:
-                nothing_left(p, before, "test 42, off in the notes")
+            code, out, reqs = p.run("-Setup", "-Answer", "yn")
+            assert code == 0 and "Automatic sending is on." in out and "It is running now, in the background." in out and s.now(), s.told("test 35, switched on: %d\n%s" % (code, out))
+            flat = " ".join(out.split())   # (the window's lines break where they like)
+            assert ("Library/LaunchAgents" in flat and "Activity Monitor" in flat) if mac else ("systemd user service" in flat and ".config/systemd/user" in flat), \
+                "test 35: the window does not say what is set up where:\n" + out
+            check_entry(p, p.tool, "1,1,2,6,3")
+            first = s.pid()
+            assert p.system("state") == {name: int(first)}, s.told("test 35: what the system started is not what stays")
+            assert same_file(s.now()["dir"], p.tool) and s.now()["version"] == version, s.told("test 35: which program stays")
+            s.until("test 35, what was there when it started is sent", lambda: sends() == 1 and sent_digest() == digest)
+            assert answers(Form.seen) == one, "test 35: something else was sent"
+            check_request(Form.seen[0], p.top)
+            s.looks(1)
+            code, out, reqs = p.run()   # (this empties the form's list)
+            assert "Automatic sending is running in the background, since" in out and "It last looked at" in out and not reqs and "Repaired" not in out, s.told("test 35, by hand while it runs:\n" + out)
+            assert s.pid() == first, s.told("test 35: a run by hand started another one")
+            if not mac:   # the game's folder is in the notes: the system's own start does not know the window's settings
+                assert same_file(p.remembered().get("folder", ""), p.at(game)), "test 35: the game's folder was not kept: %s" % p.remembered()
+            # a second one ends itself
+            done = subprocess.run(p.command("-Watch"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
+            assert done.returncode == 0 and done.stdout.strip() == "" and s.pid() == first, s.told("test 35, a second one: %d %r" % (done.returncode, done.stdout))
+            if not WINDOWS:
+                private_folder(os.path.dirname(p.state))
             allowed_calls(p)
 
-        # ... and a part that stays and does not end when it is told to (a stand-in here: a PowerShell that holds the two
-        #     files of one and does nothing): the window says so, and the file that starts it is gone at once all the same
-        p, s = pc(pace=None, consent="1")
-        assert p.run("-Setup", "-Answer", "yn")[0] == 0 and os.path.isfile(p.entry), "test 42: not switched on"
-        p.write("holder.ps1", "param([string]$State)\r\n"
-                "$one = New-Object System.IO.FileStream(($State + '.watch.one'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)\r\n"
-                "$f = New-Object System.IO.FileStream(($State + '.watch'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)\r\n"
-                "$b = [System.Text.Encoding]::UTF8.GetBytes(\"version=0.0.0`r`ndir=nowhere`r`npid=$PID`r`nlooked=1`r`nsays=sending now`r`nsince=1`r`n\")\r\n"
-                "$f.Write($b, 0, $b.Length); $f.Flush()\r\nStart-Sleep -Seconds 900\r\n")
-        holder = subprocess.Popen(harness.ps_file(p.at("holder.ps1"), "-State", p.state), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=p.env())
-        try:
-            s.until("test 42, the stand-in holds the files of a part that stays", lambda: "pid=" in s.text())
-            code, out, reqs = p.run("-Setup", "-Answer", "nn")
-            assert code == 0 and "Automatic sending is off. The part in the background is still busy and ends as soon as it is done." in out, \
-                s.told("test 42, one that does not end: %d\n%s" % (code, out))
-            assert not os.path.exists(p.entry) and not os.path.lexists(p.link) and p.remembered().get("auto") == "0", s.told("test 42: the file that starts it was left with one that does not end")
-            assert holder.poll() is None and os.path.exists(p.state + ".watch.end"), s.told("test 42: the one that does not end was not told to end, or was ended by force")
-        finally:
-            holder.kill()
-            holder.wait()
-        # the next time it is switched off, nothing of it runs any more, and the rest goes
-        code, out, reqs = p.run("-Setup", "-Answer", "nn")
-        assert code == 0 and "nothing of it is running" in out, s.told("test 42, switched off once more: %d\n%s" % (code, out))
-        for f in (".watch", ".watch.one", ".watch.end"):
-            assert not os.path.exists(p.state + f), s.told("test 42, switched off once more: uploader.txt%s is left" % f)
-
-        # 43. the program's folder is gone and nobody switched automatic sending off: the part that stays ends and
-        #     takes its file away. And when none was running: at the next sign-in the file takes itself away.
-        p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
-        p.save(digest)
-        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 43: not switched on")
-        n = s.pid()
-        s.idle()
-        os.rename(p.tool, p.tool + " gone")
-        s.until("test 43, the program is gone", lambda: not s.now() and not os.path.exists(p.entry))
-        s.gone(n, "test 43, the program is gone")
-        assert not os.path.lexists(p.link) and not os.path.exists(p.state + ".watch.end"), s.told("test 43: something of it is left")
-        p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
-        p.save(digest)
-        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 43: not switched on")
-        n = s.pid()
-        s.idle()
-        end_by_force(n)
-        s.until("test 43, ended by force", lambda: not stand_ins.alive(n))
-        os.rename(p.tool, p.tool + " gone")
-        p.system("login")
-        s.until("test 43, a sign-in with the program gone: the file takes itself away", lambda: not os.path.exists(p.entry) and not os.path.lexists(p.link))
-        time.sleep(2)
-        assert p.system("state") == {} and not started_here(p.top), s.told("test 43: something was started although the program is gone")
-        # ... but when only PowerShell is gone, nothing is started and the file stays: the next run by hand sets it right
-        p, s = pc(pace=None, consent="1")
-        assert p.run("-Setup", "-Answer", "yn")[0] == 0 and os.path.isfile(p.entry), "test 43: not switched on"
-        text = io.open(p.entry, encoding="utf-8", newline="").read()
-        shell = entry_words(p)[5]
-        assert text.count(shell) == 1, "test 43: the test cannot put another PowerShell into the file"
-        io.open(p.entry, "w", encoding="utf-8", newline="").write(text.replace(shell, shell + "-that-is-gone"))
-        p.system("login")
-        time.sleep(2)
-        assert os.path.isfile(p.entry) and p.system("state") == {} and not started_here(p.top), s.told("test 43: PowerShell gone")
-        code, out, reqs = p.run()
-        assert "led to another copy of this program, or to another PowerShell. Repaired" in out, s.told("test 43, by hand after PowerShell was gone:\n" + out)
-        check_entry(p, p.tool)
-
-        if mac:
-            # 44. a Mac: the program in Downloads, where the Mac keeps programs in the background out. Asked; a no sets
-            #     up nothing and says why; a yes puts a copy into the Library, and that copy is what stays
-            p, s = pc(tool="home/Downloads/JartinsLevelingGuide-Uploader", consent="1")
-            p.save(digest)
-            before = set(listing(p.at("home")))
-            code, out, reqs = p.run("-Setup", "-Answer", "ynn")
-            assert "So automatic sending needs a copy of this program in your Library. It would go to" in out and p.copy in out, s.told("test 44, what is asked:\n" + out)
-            assert "Automatic sending stays off: the Mac keeps programs that run in the background out of this folder. Move it somewhere else" in out, s.told("test 44, no copy:\n" + out)
-            assert set_up(p) == [] and p.remembered().get("auto") != "1" and "localcopy" not in p.remembered(), s.told("test 44, no copy: %s" % set_up(p))
-            code, out, reqs = p.run("-Setup", "-Answer", "yyn")
-            assert "Copied." in out and "It runs from the copy in your Library" in out and "It is running now" in out, s.told("test 44, a copy:\n" + out)
-            check_entry(p, p.copy, "1,1,2,6,3")
-            assert sorted(os.listdir(p.copy)) == ["LICENSE", "README.txt", "Send my data.command", "upload.ps1"], "test 44: the copy holds %s" % sorted(os.listdir(p.copy))
-            assert same_file(s.now()["dir"], p.copy), s.told("test 44: the copy is not the one that stays")
-            s.until("test 44, the copy sends", lambda: sent_digest() == digest)
-            n = s.pid()
-            code, out, reqs = p.run()
-            assert "Automatic sending is running" in out and "needs a copy" not in out and s.pid() == n, s.told("test 44, by hand from Downloads:\n" + out)
-            # a newer version in Downloads, and a no to the copy: nothing is set up anew and nothing is started anew,
-            # and the window says what is true: the older copy is the one that sends by itself
+            # 36. the game saves: sent once, whole; and nothing more while nothing changes
+            Form.seen[:] = []
+            io.open(save, "w", encoding="utf-8", newline="").write(saved_file(pid, "cccc01", codes, quests=901))
+            s.until("test 36, a save is sent", lambda: sent_digest() == "cccc01")
             s.idle()
+            s.looks(2)
+            assert answers(Form.seen) == codes, s.told("test 36: %d requests for one save" % sends())
+
+            # 37. a sign-in: the system starts it, by the file alone and without anything of a window's
+            p.system("login")
+            s.until("test 37, the one from before the sign-in is gone", lambda: not stand_ins.alive(first))
+            s.until("test 37, the system started it at sign-in", lambda: (s.now() or {}).get("looked") and s.pid() != first)
+            second = s.pid()
+            assert p.system("state") == {name: int(second)}, s.told("test 37: what the system started is not what stays")
+            Form.seen[:] = []
+            p.save("cccc02")
+            s.until("test 37, a save after the sign-in is sent", lambda: sent_digest() == "cccc02")
+
+            # 38. ended by force: the next run by hand says so, and has the system start it again
+            end_by_force(second)
+            s.until("test 38, ended by force", lambda: not stand_ins.alive(second))
+            code, out, reqs = p.run()
+            why = "It was ended in Activity Monitor, or did not start at the last sign-in to this Mac." if mac else "It was ended, or did not start at the last sign-in."
+            assert "Automatic sending is on, but was not running. " + why in out and "It is running now, in the background" in out, s.told("test 38, by hand after it was ended:\n" + out)
+            assert s.pid() not in (None, second) and p.system("state") == {name: int(s.pid())}, s.told("test 38: it was not started again")
+
+            # 39. the file is gone, or (Linux) switched off, while automatic sending is on: made again, and said
+            third = s.pid()
+            s.idle()
+            os.remove(p.entry)
+            code, out, reqs = p.run()
+            what = "its file in Library/LaunchAgents" if mac else "its systemd user service"
+            assert "Automatic sending is on, but %s was gone. Repaired: it starts this copy now." % what in out, s.told("test 39, the file gone:\n" + out)
+            check_entry(p, p.tool, "1,1,2,6,3")
+            assert s.pid() == third, s.told("test 39: mending the file ended the part that stays")
+            if not mac:
+                os.remove(p.link)
+                code, out, reqs = p.run()
+                assert "Automatic sending is on, but its systemd user service was switched off. Repaired" in out, s.told("test 39, the link gone:\n" + out)
+                check_entry(p, p.tool, "1,1,2,6,3")
+            code, out, reqs = p.run()
+            assert "Repaired" not in out and "Automatic sending is running" in out, s.told("test 39: a good file was called broken:\n" + out)
+
+            # 40. another version in its place: the part that stays asks the system to start it anew, and ends
             ps1 = os.path.join(p.tool, "upload.ps1")
             text = io.open(ps1, encoding="ascii", newline="").read()
             io.open(ps1, "w", encoding="ascii", newline="").write(re.sub(r"(?m)^\$Version = '[\d.]+'", "$Version = '9.9.9'", text))
-            was = io.open(p.entry, encoding="utf-8", newline="").read()
-            code, out, reqs = p.run("-Answer", "n")
-            flat = " ".join(out.split())
-            assert "where version %s is now" % version in flat and "Then the older copy stays as it is, and it is the one that sends by itself: version %s, in" % version in flat and \
-                out.count(p.copy) >= 2 and "This version, 9.9.9, sends when you start it." in flat, s.told("test 44, a newer version and a no to the copy:\n" + out)
-            assert "does not work" not in out and "was not running" not in out and "Repaired" not in out and "Copied" not in out and \
-                "Automatic sending is running in the background, since" in out, s.told("test 44, a newer version and a no to the copy, what the window says of automatic sending:\n" + out)
-            assert s.pid() == n and (s.now() or {}).get("version") == version and same_file(s.now()["dir"], p.copy) and io.open(p.entry, encoding="utf-8", newline="").read() == was, \
-                s.told("test 44, a newer version and a no to the copy: something was set up or started anew")
-            # ... and a yes: asked again, copied, and the part that stays is started from the new copy
+            s.until("test 40, another version in its place", lambda: (s.now() or {}).get("version") == "9.9.9")
+            s.until("test 40, the old one has ended", lambda: not stand_ins.alive(third))
+            again = ["launchctl", "kickstart", "-k", "gui/%s/%s" % (stand_ins.UID, name)] if mac else ["systemctl", "--user", "restart", "--no-block", name]
+            assert again in p.calls() and p.system("state") == {name: int(s.pid())}, s.told("test 40: the system was not asked to start it anew")
+            code, out, reqs = p.run()
+            assert "Automatic sending is running" in out and "Repaired" not in out and "another copy" not in out, s.told("test 40, by hand afterwards:\n" + out)
+
+            # 41. switched off: it ends at once, and everything that was set up is gone. Nothing more is sent.
             s.idle()
-            code, out, reqs = p.run("-Answer", "y")
-            assert "where version %s is now" % version in out and "Copied." in out and "was ended for a moment, to put the copy" in out and "It is running now" in out, \
-                s.told("test 44, a newer version:\n" + out)
-            assert (s.now() or {}).get("version") == "9.9.9" and s.pid() != n and same_file(s.now()["dir"], p.copy), s.told("test 44: the new copy is not what stays")
-            # switched off from Downloads: the copy goes too
             n = s.pid()
+            made = set_up(p)
+            assert made and p.entry in made, "test 41: nothing was set up?"
+            code, out, reqs = p.run("-Setup", "-Answer", "nn")
+            assert code == 0 and "Automatic sending is off, and nothing of it is running." in out and not s.now(), s.told("test 41, switched off: %d\n%s" % (code, out))
+            s.gone(n, "test 41, switched off")
+            assert set_up(p) == [] and p.remembered().get("auto") == "0", s.told("test 41: still there after it was switched off: %s" % set_up(p))
+            nothing_left(p, before, "test 41, switched off")
+            allowed_calls(p)
+            Form.seen[:] = []
+            p.save("cccc03"); time.sleep(4)
+            assert not Form.seen and not started_here(p.top), s.told("test 41: sent although it was switched off")
+            p.system("login")   # ... and a sign-in starts nothing
+            time.sleep(2)
+            assert p.system("state") == {} and not started_here(p.top) and not Form.seen, s.told("test 41: a sign-in started something after it was switched off")
+            # switched on and off again without its ever running (as the other checks do, which give no times): the same
+            q, _ = pc(pace=None, consent="1")
+            before_q = set(listing(q.at("home")))
+            assert q.run("-Setup", "-Answer", "yn")[0] == 0 and set_up(q), "test 41: not switched on"
+            assert q.run("-Setup", "-Answer", "nn")[0] == 0 and set_up(q) == [], "test 41: still there after it was switched off: %s" % set_up(q)
+            nothing_left(q, before_q, "test 41, on and off without running")
+
+        with r.case("test 42"):
+            # 42. switched off while a send is going. There is one run at a time, so the window says to wait, and nothing is
+            #     changed; once the send is done, switching off works and leaves nothing.
+            for n_try in range(TRIES):
+                p, s = pc(consent="1")
+                p.save(digest)
+                before = set(listing(p.at("home")))
+                Form.hold.clear()
+                try:
+                    on = subprocess.run(p.command("-Setup", "-Answer", "yn"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
+                    assert on.returncode == 0 and "It is running now" in on.stdout, s.told("test 42, switched on: %d\n%s" % (on.returncode, on.stdout))
+                    n = s.pid()
+                    s.until("test 42, a send has begun", lambda: Form.seen)
+                    began = time.time()
+                    off = subprocess.run(p.command("-Setup", "-Answer", "nn"), capture_output=True, encoding="utf-8", errors="replace", timeout=600, env=p.env(), stdin=subprocess.DEVNULL)
+                    took = time.time() - began
+                    there = os.path.exists(p.entry), p.remembered().get("auto"), s.pid()
+                finally:
+                    Form.hold.set()
+                if took < 100:
+                    break
+                # the form holds a send for 120 seconds at most; a switching-off that took this computer nearly as long
+                # says nothing about a send that is still going
+                s.gone(n, "test 42, played again")
+            else:
+                raise AssertionError("this computer took longer than 100 s for one run that switches automatic sending off, %d times over (last time %d s): nothing can be said about a send that is still going" % (TRIES, took))
+            assert off.returncode == 2 and "This program is already running, perhaps sending by itself just now. Wait a minute, then run it again." in off.stdout, \
+                s.told("test 42, switched off while a send is going (%d s): %d\n%s" % (took, off.returncode, off.stdout))
+            assert there == (True, "1", n), s.told("test 42: a run that was told to wait changed something: %s" % (there,))
+            s.until("test 42, the send that was going is finished", lambda: sent_digest() == digest)
+            assert answers(Form.seen) == one, s.told("test 42: the send that was going was not finished whole")
             s.idle()
             code, out, reqs = p.run("-Setup", "-Answer", "nn")
-            assert "nothing of it is running" in out, s.told("test 44, switched off:\n" + out)
-            s.gone(n, "test 44, switched off")
-            assert set_up(p) == [], s.told("test 44: still there after it was switched off: %s" % set_up(p))
-            nothing_left(p, before, "test 44, switched off")
+            assert code == 0 and "Automatic sending is off, and nothing of it is running." in out, s.told("test 42, switched off after the send: %d\n%s" % (code, out))
+            s.gone(n, "test 42, switched off after the send")
+            nothing_left(p, before, "test 42, switched off after the send")
             allowed_calls(p)
-            # ... and when the notes say "off" while the copy still runs (a run by hand switched it off, and the copy did
-            #     not end in time): the copy ends, takes itself away, and has the Mac forget it
-            p.save("dddd01")
-            code, out, reqs = p.run("-Setup", "-Answer", "yyn")
-            assert "It is running now" in out, s.told("test 44, switched on again:\n" + out)
+
+        with r.case("test 42, off in the notes, and the notes deleted"):
+            # ... the notes say "off", or are gone, and nobody told the part that stays to end (so it is when a run by hand
+            #     switched it off and the part that stays did not end in time, and when the notes were deleted): it ends by
+            #     itself and takes away what was set up. Without the notes it cannot know which folders were made for its
+            #     file: those stay, empty.
+            for how in ("off in the notes", "the notes deleted"):
+                p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
+                p.save(digest)
+                before = set(listing(p.at("home")))
+                assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 42, %s: not switched on" % how)
+                n = s.pid()
+                s.idle()
+                if how == "the notes deleted":
+                    os.remove(p.state)
+                else:
+                    text = io.open(p.state, encoding="utf-8", newline="").read()
+                    assert text.count("auto=1") == 1, "test 42: the notes do not say that automatic sending is on: " + text
+                    io.open(p.state, "w", encoding="utf-8", newline="").write(text.replace("auto=1", "auto=0"))
+                s.gone(n, "test 42, " + how)
+                s.until("test 42, %s: the file that starts it is taken away" % how, lambda: not os.path.exists(p.entry) and not os.path.lexists(p.link))
+                for f in (".watch", ".watch.one", ".watch.end"):
+                    assert not os.path.exists(p.state + f), s.told("test 42, %s: uploader.txt%s is left" % (how, f))
+                if how == "the notes deleted":
+                    left = [f.rstrip(os.sep) for f in set(listing(p.at("home"))) - before if not f[len(p.top) + 1:].startswith(os.path.join(*p.notes.split("/")))]
+                    chain = [os.path.dirname(p.entry)]
+                    while os.path.dirname(chain[-1]).startswith(p.at("home") + os.sep):
+                        chain.append(os.path.dirname(chain[-1]))
+                    assert all(f in chain and os.path.isdir(f) for f in left), s.told("test 42, the notes deleted: more is left than the folders made for the file: %s" % sorted(left))
+                else:
+                    nothing_left(p, before, "test 42, off in the notes")
+                allowed_calls(p)
+
+        with r.case("test 42, a part that stays and does not end"):
+            # ... and a part that stays and does not end when it is told to (a stand-in here: a PowerShell that holds the two
+            #     files of one and does nothing): the window says so, and the file that starts it is gone at once all the same
+            p, s = pc(pace=None, consent="1")
+            assert p.run("-Setup", "-Answer", "yn")[0] == 0 and os.path.isfile(p.entry), "test 42: not switched on"
+            p.write("holder.ps1", "param([string]$State)\r\n"
+                    "$one = New-Object System.IO.FileStream(($State + '.watch.one'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)\r\n"
+                    "$f = New-Object System.IO.FileStream(($State + '.watch'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)\r\n"
+                    "$b = [System.Text.Encoding]::UTF8.GetBytes(\"version=0.0.0`r`ndir=nowhere`r`npid=$PID`r`nlooked=1`r`nsays=sending now`r`nsince=1`r`n\")\r\n"
+                    "$f.Write($b, 0, $b.Length); $f.Flush()\r\nStart-Sleep -Seconds 900\r\n")
+            holder = subprocess.Popen(harness.ps_file(p.at("holder.ps1"), "-State", p.state), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=p.env())
+            try:
+                s.until("test 42, the stand-in holds the files of a part that stays", lambda: "pid=" in s.text())
+                code, out, reqs = p.run("-Setup", "-Answer", "nn")
+                assert code == 0 and "Automatic sending is off. The part in the background is still busy and ends as soon as it is done." in out, \
+                    s.told("test 42, one that does not end: %d\n%s" % (code, out))
+                assert not os.path.exists(p.entry) and not os.path.lexists(p.link) and p.remembered().get("auto") == "0", s.told("test 42: the file that starts it was left with one that does not end")
+                assert holder.poll() is None and os.path.exists(p.state + ".watch.end"), s.told("test 42: the one that does not end was not told to end, or was ended by force")
+            finally:
+                holder.kill()
+                holder.wait()
+            # the next time it is switched off, nothing of it runs any more, and the rest goes
+            code, out, reqs = p.run("-Setup", "-Answer", "nn")
+            assert code == 0 and "nothing of it is running" in out, s.told("test 42, switched off once more: %d\n%s" % (code, out))
+            for f in (".watch", ".watch.one", ".watch.end"):
+                assert not os.path.exists(p.state + f), s.told("test 42, switched off once more: uploader.txt%s is left" % f)
+
+        with r.case("test 43"):
+            # 43. the program's folder is gone and nobody switched automatic sending off: the part that stays ends and
+            #     takes its file away. And when none was running: at the next sign-in the file takes itself away.
+            p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
+            p.save(digest)
+            assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 43: not switched on")
             n = s.pid()
-            s.until("test 44, the copy sends again", lambda: sent_digest() == "dddd01")
             s.idle()
-            text = io.open(p.state, encoding="utf-8", newline="").read()
-            assert text.count("auto=1") == 1, "test 44: the notes do not say that automatic sending is on: " + text
-            io.open(p.state, "w", encoding="utf-8", newline="").write(text.replace("auto=1", "auto=0"))
-            s.gone(n, "test 44, the copy with \"off\" in the notes")
-            s.until("test 44, the copy takes itself away", lambda: set_up(p) == [])
-            nothing_left(p, before, "test 44, the copy with \"off\" in the notes")
-            assert ["launchctl", "bootout", "gui/%s/%s" % (stand_ins.UID, name)] == p.calls()[-1], s.told("test 44: the copy did not have the Mac forget it, as the last thing it did")
-            allowed_calls(p)
-            # the other folders the Mac keeps such programs out of: asked there too
-            for place in ("home/Desktop/U", "home/Documents/Games/U", "Volumes/Stick/U", "home/Library/Mobile Documents/com~apple~CloudDocs/U", "home/Library/CloudStorage/Box/U"):
-                q, _ = pc(tool=place, pace=None, consent="1")
-                out = q.run("-Setup", "-Answer", "ynn")[1]
-                assert "needs a copy of this program in your Library" in out and "stays off: the Mac keeps programs that run in the background out of" in out and set_up(q) == [], \
-                    "test 44, %s:\n%s" % (place, out)
-        else:
-            # 45. Linux: a folder whose name a user service cannot say: nothing is set up, and that is said
-            q, _ = pc(tool="home/Games/100% wow $5/JartinsLevelingGuide-Uploader", pace=None, consent="1")
-            before_q = set(listing(q.at("home")))
-            out = q.run("-Setup", "-Answer", "yn")[1]
-            assert "Automatic sending stays off: the name of a folder has one of the letters" in out and "give it a plainer name" in out and set_up(q) == [], "test 45, a folder with %% and $:\n" + out
-            assert q.remembered().get("auto") != "1", q.remembered()
-            nothing_left(q, before_q, "test 45, a folder with % and $")
-            # ... and where XDG_CONFIG_HOME names another place for such files, the file goes there, and leaves from there
-            q, _ = pc(pace=None, consent="1")
-            q.more["XDG_CONFIG_HOME"] = q.at("home/my config")
-            q.entry, q.link = q.at("home/my config/systemd/user/" + name), q.at("home/my config/systemd/user/default.target.wants/" + name)
-            assert q.run("-Setup", "-Answer", "yn")[0] == 0, "test 45: not switched on"
-            check_entry(q, q.tool)
-            assert not os.path.exists(q.at("home/.config/systemd")), "test 45: the file went to .config although XDG_CONFIG_HOME names another place"
-            assert q.run("-Setup", "-Answer", "nn")[0] == 0 and not os.path.exists(q.at("home/my config")), "test 45: still there after it was switched off: %s" % sorted(listing(q.at("home/my config")))
-
-        # 46. the system refuses: said with the system's own words, and nothing half-made is left
-        p, s = pc(consent="1")
-        p.save(digest)
-        before = set(listing(p.at("home")))
-        if mac:
-            p.fail("launchctl bootstrap|5|Bootstrap failed: 5: Input/output error")
-            code, out, reqs = p.run("-Setup", "-Answer", "yn")
-            assert "Automatic sending is on." in out and "It could not be started now (The Mac says: Bootstrap failed: 5: Input/output error). It starts at your next sign-in to this Mac." in out, \
-                s.told("test 46, the system does not start it:\n" + out)
-            code, out, reqs = p.run()
-            assert "Automatic sending is on, but is not running, and could not be started (The Mac says: Bootstrap failed" in out and "Login Items" in out, s.told("test 46, by hand:\n" + out)
-            p.fail()
-        else:
-            p.fail("systemctl --user enable|1|Failed to enable unit: Access denied")
-            code, out, reqs = p.run("-Setup", "-Answer", "yn")
-            assert "Automatic sending stays off: The system says: Failed to enable unit: Access denied." in out and set_up(p) == [] and p.remembered().get("auto") != "1", \
-                s.told("test 46, the system does not take the file:\n" + out)
-            nothing_left(p, before, "test 46, the system does not take the file")
-            p.fail("systemctl --user restart|1|Failed to start %s: Unit not found." % name)
-            code, out, reqs = p.run("-Setup", "-Answer", "yn")
-            assert "Automatic sending is on." in out and "It could not be started now (The system says: Failed to start" in out and "It starts at your next sign-in." in out, \
-                s.told("test 46, the system does not start it:\n" + out)
-            p.fail()
-        assert not s.now() and p.system("state") == {}, s.told("test 46: something runs although the system refused")
-        code, out, reqs = p.run()
-        assert "Automatic sending is on, but was not running." in out and "It is running now, in the background" in out and s.now(), s.told("test 46, by hand once the system is willing:\n" + out)
-        n = s.pid()
-        s.idle()
-        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 46: not switched off")
-        s.gone(n, "test 46, switched off")
-        nothing_left(p, before, "test 46, switched off")
-
-        # 47. switched on before the first "Send my data", so before anybody was asked whether this may send at all
-        #     (test 47 of the Windows check has the whole of it): the question about sending itself comes first. A no
-        #     sets nothing up and says why; a yes is kept, and the part that stays sends.
-        p, s = pc()
-        p.save(digest)
-        os.makedirs(os.path.dirname(p.state), exist_ok=True)   # (the notes' folder is the notes' own, not automatic sending's)
-        before = set(listing(p.at("home")))
-        code, out, reqs = p.run("-Setup", "-Answer", "ynn")
-        flat = " ".join(out.split())
-        assert code == 0 and "This sends the data the guide collected" in flat and "count the data as public" in flat and \
-            "Automatic sending stays off: nothing is sent without your yes to that." in flat, s.told("test 47, a no to sending:\n" + out)
-        mem = p.remembered()
-        assert "consent" not in mem and "auto" not in mem and set_up(p) == [] and not s.now() and not reqs, s.told("test 47, a no to sending: %s %s" % (mem, set_up(p)))
-        nothing_left(p, before, "test 47, a no to sending")
-        code, out, reqs = p.run("-Setup", "-Answer", "yyn")
-        flat = " ".join(out.split())
-        assert code == 0 and "This sends the data the guide collected" in flat and "Automatic sending is on." in flat and "It is running now, in the background." in flat, \
-            s.told("test 47, a yes to sending:\n" + out)
-        assert p.remembered().get("consent") == "1" and p.remembered().get("auto") == "1" and s.now(), s.told("test 47, a yes to sending: %s" % p.remembered())
-        s.until("test 47, the part that stays sends", lambda: sent_digest() == digest)
-        n = s.pid()
-        s.idle()
-        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 47: not switched off")
-        s.gone(n, "test 47, switched off")
-        nothing_left(p, before, "test 47, switched off")
-
-        # 48. the disk the program lies on is away (a second disk, or a locked folder, that comes after sign-in): the
-        #     program is not taken for deleted. At sign-in nothing is started and nothing is taken away, and the next
-        #     sign-in with the disk there starts it again. While it stays, it waits for the disk. (Deleted it is when
-        #     its folder is there without it, or when the folder that one lay in is there and holds something: test 43.)
-        disk, away = "home/mnt/second disk", "home/the disk, while it is away"
-        p, s = pc(tool=disk + "/JartinsLevelingGuide-Uploader", consent="1", **{"sent__" + pid: "%s 1" % digest})
-        p.save(digest)
-        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 48: not switched on")
-        set_up_still = lambda: os.path.isfile(p.entry) and (mac or os.path.lexists(p.link))
-        n = s.pid()
-        s.idle()
-        end_by_force(n)
-        s.until("test 48, ended by force", lambda: not stand_ins.alive(n))
-        os.rename(p.at(disk), p.at(away))
-        for how in ("nothing of it is there", "the empty folder it is hung into is there"):
-            if how.startswith("the empty"):
-                os.makedirs(p.at(disk))
+            os.rename(p.tool, p.tool + " gone")
+            s.until("test 43, the program is gone", lambda: not s.now() and not os.path.exists(p.entry))
+            s.gone(n, "test 43, the program is gone")
+            assert not os.path.lexists(p.link) and not os.path.exists(p.state + ".watch.end"), s.told("test 43: something of it is left")
+            p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
+            p.save(digest)
+            assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 43: not switched on")
+            n = s.pid()
+            s.idle()
+            end_by_force(n)
+            s.until("test 43, ended by force", lambda: not stand_ins.alive(n))
+            os.rename(p.tool, p.tool + " gone")
+            p.system("login")
+            s.until("test 43, a sign-in with the program gone: the file takes itself away", lambda: not os.path.exists(p.entry) and not os.path.lexists(p.link))
+            time.sleep(2)
+            assert p.system("state") == {} and not started_here(p.top), s.told("test 43: something was started although the program is gone")
+            # ... but when only PowerShell is gone, nothing is started and the file stays: the next run by hand sets it right
+            p, s = pc(pace=None, consent="1")
+            assert p.run("-Setup", "-Answer", "yn")[0] == 0 and os.path.isfile(p.entry), "test 43: not switched on"
+            text = io.open(p.entry, encoding="utf-8", newline="").read()
+            shell = entry_words(p)[5]
+            assert text.count(shell) == 1, "test 43: the test cannot put another PowerShell into the file"
+            io.open(p.entry, "w", encoding="utf-8", newline="").write(text.replace(shell, shell + "-that-is-gone"))
             p.system("login")
             time.sleep(2)
-            assert set_up_still(), s.told("test 48, a sign-in with the disk away (%s): what starts it was taken away" % how)
-            assert p.system("state") == {} and not started_here(p.top), s.told("test 48, a sign-in with the disk away (%s): something was started" % how)
-        os.rmdir(p.at(disk))
-        os.rename(p.at(away), p.at(disk))
-        p.system("login")
-        s.until("test 48, a sign-in with the disk there again: it is started", lambda: s.now())
-        p.save("dddd48")
-        s.until("test 48, a sign-in with the disk there again: it sends", lambda: sent_digest() == "dddd48")
-        # ... and while it stays: it says that it waits, takes nothing away, and goes on when the disk is there again
-        n = s.pid()
-        s.idle()
-        os.rename(p.at(disk), p.at(away))
-        s.until("test 48, the disk goes away while it stays: it says so", lambda: "cannot be reached just now" in s.text())
-        s.looks(2)
-        assert set_up_still() and s.pid() == n, s.told("test 48, the disk away while it stays: it ended, or what starts it was taken away")
-        os.rename(p.at(away), p.at(disk))
-        p.save("dddd49")
-        s.until("test 48, the disk is there again while it stays: it sends", lambda: sent_digest() == "dddd49")
-        assert s.pid() == n, s.told("test 48: the part that stays is another one")
-        s.idle()
-        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 48: not switched off")
-        s.gone(n, "test 48, switched off")
+            assert os.path.isfile(p.entry) and p.system("state") == {} and not started_here(p.top), s.told("test 43: PowerShell gone")
+            code, out, reqs = p.run()
+            assert "led to another copy of this program, or to another PowerShell. Repaired" in out, s.told("test 43, by hand after PowerShell was gone:\n" + out)
+            check_entry(p, p.tool)
 
-        # 49. the part that stays, and the runs it starts, look nowhere else while the guide's saved file is found in
-        #     the game folder that was kept in the notes. A second copy of the game on another disk (a usual place, so
-        #     a search would find it) is read by a run by hand only. When the kept folder has the file no more, the
-        #     part that stays looks everywhere again.
-        second = "Volumes/Second Disk/Games/World of Warcraft/_forever_" if mac else GAME["Linux"]
-        p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
-        kept = p.save(digest)
-        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 49: not switched on")
-        assert same_file(p.remembered().get("folder", ""), p.at(game)), s.told("test 49: the game folder was not kept in the notes")
-        n = s.pid()
-        s.idle()
-        p.game(second, pid, "dddd50", one, at=1765700000 + 100)   # the same install, with newer data
-        p.system("login")   # a sign-in: the part that stays begins anew, and looks for the game as it does at its start
-        s.until("test 49, a sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
-        n = s.pid()
-        s.idle()   # (one that had found the second copy would be idle only after it has sent it)
-        s.looks(3)
-        assert not Form.seen and sent_digest() == digest and "nothing new" in s.text(), \
-            s.told("test 49: the part that stays looked beyond the folder that was kept (%d request(s), last sent %s)" % (len(Form.seen), sent_digest()))
-        code, out, reqs = p.run()   # by hand: both are read and named, and the newer data goes
-        assert code == 0 and out.count("Saved file of the guide:") == 2 and "only the newer of the two is used" in out and answers(reqs) == one and sent_digest() == "dddd50", \
-            s.told("test 49, by hand with a second copy of the game: %d\n%s" % (code, out))
-        assert s.pid() == n, s.told("test 49: the part that stays is another one")
-        # (the run by hand has dealt with both files; the part that stays sees that its one file is not what was
-        #  dealt with, starts a run, and that run finds nothing new in the folder that was kept)
-        by_hand = p.remembered().get("saves.done")
-        Form.seen[:] = []
-        s.until("test 49, after the run by hand: the part that stays has looked at its own folder again", lambda: p.remembered().get("saves.done") not in (None, by_hand))
-        s.idle()
-        assert not Form.seen and sent_digest() == "dddd50", s.told("test 49: after the run by hand the part that stays sent something")
-        os.remove(kept)   # the kept folder has the guide's saved file no more: now the other one counts
-        p.game(second, pid, "dddd51", one, at=1765700000 + 200)
-        p.system("login")
-        s.until("test 49, a second sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
-        s.until("test 49, the kept folder without the file: the part that stays looks everywhere, and sends", lambda: sent_digest() == "dddd51")
-        n = s.pid()
-        s.idle()
-        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 49: not switched off")
-        s.gone(n, "test 49, switched off")
+        with r.case("test 44" if mac else "test 45"):
+            if mac:
+                # 44. a Mac: the program in Downloads, where the Mac keeps programs in the background out. Asked; a no sets
+                #     up nothing and says why; a yes puts a copy into the Library, and that copy is what stays
+                p, s = pc(tool="home/Downloads/JartinsLevelingGuide-Uploader", consent="1")
+                p.save(digest)
+                before = set(listing(p.at("home")))
+                code, out, reqs = p.run("-Setup", "-Answer", "ynn")
+                assert "So automatic sending needs a copy of this program in your Library. It would go to" in out and p.copy in out, s.told("test 44, what is asked:\n" + out)
+                assert "Automatic sending stays off: the Mac keeps programs that run in the background out of this folder. Move it somewhere else" in out, s.told("test 44, no copy:\n" + out)
+                assert set_up(p) == [] and p.remembered().get("auto") != "1" and "localcopy" not in p.remembered(), s.told("test 44, no copy: %s" % set_up(p))
+                code, out, reqs = p.run("-Setup", "-Answer", "yyn")
+                assert "Copied." in out and "It runs from the copy in your Library" in out and "It is running now" in out, s.told("test 44, a copy:\n" + out)
+                check_entry(p, p.copy, "1,1,2,6,3")
+                assert sorted(os.listdir(p.copy)) == ["LICENSE", "README.txt", "Send my data.command", "upload.ps1"], "test 44: the copy holds %s" % sorted(os.listdir(p.copy))
+                assert same_file(s.now()["dir"], p.copy), s.told("test 44: the copy is not the one that stays")
+                s.until("test 44, the copy sends", lambda: sent_digest() == digest)
+                n = s.pid()
+                code, out, reqs = p.run()
+                assert "Automatic sending is running" in out and "needs a copy" not in out and s.pid() == n, s.told("test 44, by hand from Downloads:\n" + out)
+                # a newer version in Downloads, and a no to the copy: nothing is set up anew and nothing is started anew,
+                # and the window says what is true: the older copy is the one that sends by itself
+                s.idle()
+                ps1 = os.path.join(p.tool, "upload.ps1")
+                text = io.open(ps1, encoding="ascii", newline="").read()
+                io.open(ps1, "w", encoding="ascii", newline="").write(re.sub(r"(?m)^\$Version = '[\d.]+'", "$Version = '9.9.9'", text))
+                was = io.open(p.entry, encoding="utf-8", newline="").read()
+                code, out, reqs = p.run("-Answer", "n")
+                flat = " ".join(out.split())
+                assert "where version %s is now" % version in flat and "Then the older copy stays as it is, and it is the one that sends by itself: version %s, in" % version in flat and \
+                    out.count(p.copy) >= 2 and "This version, 9.9.9, sends when you start it." in flat, s.told("test 44, a newer version and a no to the copy:\n" + out)
+                assert "does not work" not in out and "was not running" not in out and "Repaired" not in out and "Copied" not in out and \
+                    "Automatic sending is running in the background, since" in out, s.told("test 44, a newer version and a no to the copy, what the window says of automatic sending:\n" + out)
+                assert s.pid() == n and (s.now() or {}).get("version") == version and same_file(s.now()["dir"], p.copy) and io.open(p.entry, encoding="utf-8", newline="").read() == was, \
+                    s.told("test 44, a newer version and a no to the copy: something was set up or started anew")
+                # ... and a yes: asked again, copied, and the part that stays is started from the new copy
+                s.idle()
+                code, out, reqs = p.run("-Answer", "y")
+                assert "where version %s is now" % version in out and "Copied." in out and "was ended for a moment, to put the copy" in out and "It is running now" in out, \
+                    s.told("test 44, a newer version:\n" + out)
+                assert (s.now() or {}).get("version") == "9.9.9" and s.pid() != n and same_file(s.now()["dir"], p.copy), s.told("test 44: the new copy is not what stays")
+                # switched off from Downloads: the copy goes too
+                n = s.pid()
+                s.idle()
+                code, out, reqs = p.run("-Setup", "-Answer", "nn")
+                assert "nothing of it is running" in out, s.told("test 44, switched off:\n" + out)
+                s.gone(n, "test 44, switched off")
+                assert set_up(p) == [], s.told("test 44: still there after it was switched off: %s" % set_up(p))
+                nothing_left(p, before, "test 44, switched off")
+                allowed_calls(p)
+                # ... and when the notes say "off" while the copy still runs (a run by hand switched it off, and the copy did
+                #     not end in time): the copy ends, takes itself away, and has the Mac forget it
+                p.save("dddd01")
+                code, out, reqs = p.run("-Setup", "-Answer", "yyn")
+                assert "It is running now" in out, s.told("test 44, switched on again:\n" + out)
+                n = s.pid()
+                s.until("test 44, the copy sends again", lambda: sent_digest() == "dddd01")
+                s.idle()
+                text = io.open(p.state, encoding="utf-8", newline="").read()
+                assert text.count("auto=1") == 1, "test 44: the notes do not say that automatic sending is on: " + text
+                io.open(p.state, "w", encoding="utf-8", newline="").write(text.replace("auto=1", "auto=0"))
+                s.gone(n, "test 44, the copy with \"off\" in the notes")
+                s.until("test 44, the copy takes itself away", lambda: set_up(p) == [])
+                nothing_left(p, before, "test 44, the copy with \"off\" in the notes")
+                assert ["launchctl", "bootout", "gui/%s/%s" % (stand_ins.UID, name)] == p.calls()[-1], s.told("test 44: the copy did not have the Mac forget it, as the last thing it did")
+                allowed_calls(p)
+                # the other folders the Mac keeps such programs out of: asked there too
+                for place in ("home/Desktop/U", "home/Documents/Games/U", "Volumes/Stick/U", "home/Library/Mobile Documents/com~apple~CloudDocs/U", "home/Library/CloudStorage/Box/U"):
+                    q, _ = pc(tool=place, pace=None, consent="1")
+                    out = q.run("-Setup", "-Answer", "ynn")[1]
+                    assert "needs a copy of this program in your Library" in out and "stays off: the Mac keeps programs that run in the background out of" in out and set_up(q) == [], \
+                        "test 44, %s:\n%s" % (place, out)
+            else:
+                # 45. Linux: a folder whose name a user service cannot say: nothing is set up, and that is said
+                q, _ = pc(tool="home/Games/100% wow $5/JartinsLevelingGuide-Uploader", pace=None, consent="1")
+                before_q = set(listing(q.at("home")))
+                out = q.run("-Setup", "-Answer", "yn")[1]
+                assert "Automatic sending stays off: the name of a folder has one of the letters" in out and "give it a plainer name" in out and set_up(q) == [], "test 45, a folder with %% and $:\n" + out
+                assert q.remembered().get("auto") != "1", q.remembered()
+                nothing_left(q, before_q, "test 45, a folder with % and $")
+                # ... and where XDG_CONFIG_HOME names another place for such files, the file goes there, and leaves from there
+                q, _ = pc(pace=None, consent="1")
+                q.more["XDG_CONFIG_HOME"] = q.at("home/my config")
+                q.entry, q.link = q.at("home/my config/systemd/user/" + name), q.at("home/my config/systemd/user/default.target.wants/" + name)
+                assert q.run("-Setup", "-Answer", "yn")[0] == 0, "test 45: not switched on"
+                check_entry(q, q.tool)
+                assert not os.path.exists(q.at("home/.config/systemd")), "test 45: the file went to .config although XDG_CONFIG_HOME names another place"
+                assert q.run("-Setup", "-Answer", "nn")[0] == 0 and not os.path.exists(q.at("home/my config")), "test 45: still there after it was switched off: %s" % sorted(listing(q.at("home/my config")))
+
+        with r.case("test 46"):
+            # 46. the system refuses: said with the system's own words, and nothing half-made is left
+            p, s = pc(consent="1")
+            p.save(digest)
+            before = set(listing(p.at("home")))
+            if mac:
+                p.fail("launchctl bootstrap|5|Bootstrap failed: 5: Input/output error")
+                code, out, reqs = p.run("-Setup", "-Answer", "yn")
+                assert "Automatic sending is on." in out and "It could not be started now (The Mac says: Bootstrap failed: 5: Input/output error). It starts at your next sign-in to this Mac." in out, \
+                    s.told("test 46, the system does not start it:\n" + out)
+                code, out, reqs = p.run()
+                assert "Automatic sending is on, but is not running, and could not be started (The Mac says: Bootstrap failed" in out and "Login Items" in out, s.told("test 46, by hand:\n" + out)
+                p.fail()
+            else:
+                p.fail("systemctl --user enable|1|Failed to enable unit: Access denied")
+                code, out, reqs = p.run("-Setup", "-Answer", "yn")
+                assert "Automatic sending stays off: The system says: Failed to enable unit: Access denied." in out and set_up(p) == [] and p.remembered().get("auto") != "1", \
+                    s.told("test 46, the system does not take the file:\n" + out)
+                nothing_left(p, before, "test 46, the system does not take the file")
+                p.fail("systemctl --user restart|1|Failed to start %s: Unit not found." % name)
+                code, out, reqs = p.run("-Setup", "-Answer", "yn")
+                assert "Automatic sending is on." in out and "It could not be started now (The system says: Failed to start" in out and "It starts at your next sign-in." in out, \
+                    s.told("test 46, the system does not start it:\n" + out)
+                p.fail()
+            assert not s.now() and p.system("state") == {}, s.told("test 46: something runs although the system refused")
+            code, out, reqs = p.run()
+            assert "Automatic sending is on, but was not running." in out and "It is running now, in the background" in out and s.now(), s.told("test 46, by hand once the system is willing:\n" + out)
+            n = s.pid()
+            s.idle()
+            assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 46: not switched off")
+            s.gone(n, "test 46, switched off")
+            nothing_left(p, before, "test 46, switched off")
+
+        with r.case("test 47"):
+            # 47. switched on before the first "Send my data", so before anybody was asked whether this may send at all
+            #     (test 47 of the Windows check has the whole of it): the question about sending itself comes first. A no
+            #     sets nothing up and says why; a yes is kept, and the part that stays sends.
+            p, s = pc()
+            p.save(digest)
+            os.makedirs(os.path.dirname(p.state), exist_ok=True)   # (the notes' folder is the notes' own, not automatic sending's)
+            before = set(listing(p.at("home")))
+            code, out, reqs = p.run("-Setup", "-Answer", "ynn")
+            flat = " ".join(out.split())
+            assert code == 0 and "This sends the data the guide collected" in flat and "count the data as public" in flat and \
+                "Automatic sending stays off: nothing is sent without your yes to that." in flat, s.told("test 47, a no to sending:\n" + out)
+            mem = p.remembered()
+            assert "consent" not in mem and "auto" not in mem and set_up(p) == [] and not s.now() and not reqs, s.told("test 47, a no to sending: %s %s" % (mem, set_up(p)))
+            nothing_left(p, before, "test 47, a no to sending")
+            code, out, reqs = p.run("-Setup", "-Answer", "yyn")
+            flat = " ".join(out.split())
+            assert code == 0 and "This sends the data the guide collected" in flat and "Automatic sending is on." in flat and "It is running now, in the background." in flat, \
+                s.told("test 47, a yes to sending:\n" + out)
+            assert p.remembered().get("consent") == "1" and p.remembered().get("auto") == "1" and s.now(), s.told("test 47, a yes to sending: %s" % p.remembered())
+            s.until("test 47, the part that stays sends", lambda: sent_digest() == digest)
+            n = s.pid()
+            s.idle()
+            assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 47: not switched off")
+            s.gone(n, "test 47, switched off")
+            nothing_left(p, before, "test 47, switched off")
+
+        with r.case("test 48"):
+            # 48. the disk the program lies on is away (a second disk, or a locked folder, that comes after sign-in): the
+            #     program is not taken for deleted. At sign-in nothing is started and nothing is taken away, and the next
+            #     sign-in with the disk there starts it again. While it stays, it waits for the disk. (Deleted it is when
+            #     its folder is there without it, or when the folder that one lay in is there and holds something: test 43.)
+            disk, away = "home/mnt/second disk", "home/the disk, while it is away"
+            p, s = pc(tool=disk + "/JartinsLevelingGuide-Uploader", consent="1", **{"sent__" + pid: "%s 1" % digest})
+            p.save(digest)
+            assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 48: not switched on")
+            set_up_still = lambda: os.path.isfile(p.entry) and (mac or os.path.lexists(p.link))
+            n = s.pid()
+            s.idle()
+            end_by_force(n)
+            s.until("test 48, ended by force", lambda: not stand_ins.alive(n))
+            os.rename(p.at(disk), p.at(away))
+            for how in ("nothing of it is there", "the empty folder it is hung into is there"):
+                if how.startswith("the empty"):
+                    os.makedirs(p.at(disk))
+                p.system("login")
+                time.sleep(2)
+                assert set_up_still(), s.told("test 48, a sign-in with the disk away (%s): what starts it was taken away" % how)
+                assert p.system("state") == {} and not started_here(p.top), s.told("test 48, a sign-in with the disk away (%s): something was started" % how)
+            os.rmdir(p.at(disk))
+            os.rename(p.at(away), p.at(disk))
+            p.system("login")
+            s.until("test 48, a sign-in with the disk there again: it is started", lambda: s.now())
+            p.save("dddd48")
+            s.until("test 48, a sign-in with the disk there again: it sends", lambda: sent_digest() == "dddd48")
+            # ... and while it stays: it says that it waits, takes nothing away, and goes on when the disk is there again
+            n = s.pid()
+            s.idle()
+            os.rename(p.at(disk), p.at(away))
+            s.until("test 48, the disk goes away while it stays: it says so", lambda: "cannot be reached just now" in s.text())
+            s.looks(2)
+            assert set_up_still() and s.pid() == n, s.told("test 48, the disk away while it stays: it ended, or what starts it was taken away")
+            os.rename(p.at(away), p.at(disk))
+            p.save("dddd49")
+            s.until("test 48, the disk is there again while it stays: it sends", lambda: sent_digest() == "dddd49")
+            assert s.pid() == n, s.told("test 48: the part that stays is another one")
+            s.idle()
+            assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 48: not switched off")
+            s.gone(n, "test 48, switched off")
+
+        with r.case("test 49"):
+            # 49. the part that stays, and the runs it starts, look nowhere else while the guide's saved file is found in
+            #     the game folder that was kept in the notes. A second copy of the game on another disk (a usual place, so
+            #     a search would find it) is read by a run by hand only. When the kept folder has the file no more, the
+            #     part that stays looks everywhere again.
+            second = "Volumes/Second Disk/Games/World of Warcraft/_forever_" if mac else GAME["Linux"]
+            p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
+            kept = p.save(digest)
+            assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 49: not switched on")
+            assert same_file(p.remembered().get("folder", ""), p.at(game)), s.told("test 49: the game folder was not kept in the notes")
+            n = s.pid()
+            s.idle()
+            p.game(second, pid, "dddd50", one, at=1765700000 + 100)   # the same install, with newer data
+            p.system("login")   # a sign-in: the part that stays begins anew, and looks for the game as it does at its start
+            s.until("test 49, a sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
+            n = s.pid()
+            s.idle()   # (one that had found the second copy would be idle only after it has sent it)
+            s.looks(3)
+            assert not Form.seen and sent_digest() == digest and "nothing new" in s.text(), \
+                s.told("test 49: the part that stays looked beyond the folder that was kept (%d request(s), last sent %s)" % (len(Form.seen), sent_digest()))
+            code, out, reqs = p.run()   # by hand: both are read and named, and the newer data goes
+            assert code == 0 and out.count("Saved file of the guide:") == 2 and "only the newer of the two is used" in out and answers(reqs) == one and sent_digest() == "dddd50", \
+                s.told("test 49, by hand with a second copy of the game: %d\n%s" % (code, out))
+            assert s.pid() == n, s.told("test 49: the part that stays is another one")
+            # (the run by hand has dealt with both files; the part that stays sees that its one file is not what was
+            #  dealt with, starts a run, and that run finds nothing new in the folder that was kept)
+            by_hand = p.remembered().get("saves.done")
+            Form.seen[:] = []
+            s.until("test 49, after the run by hand: the part that stays has looked at its own folder again", lambda: p.remembered().get("saves.done") not in (None, by_hand))
+            s.idle()
+            assert not Form.seen and sent_digest() == "dddd50", s.told("test 49: after the run by hand the part that stays sent something")
+            os.remove(kept)   # the kept folder has the guide's saved file no more: now the other one counts
+            p.game(second, pid, "dddd51", one, at=1765700000 + 200)
+            p.system("login")
+            s.until("test 49, a second sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
+            s.until("test 49, the kept folder without the file: the part that stays looks everywhere, and sends", lambda: sent_digest() == "dddd51")
+            n = s.pid()
+            s.idle()
+            assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 49: not switched off")
+            s.gone(n, "test 49, switched off")
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()
@@ -2017,50 +2042,59 @@ def found_once(r, p, what):
 def check_mac(r):
     """A Mac's rules: where the game is looked for, what is asked, where the notes go."""
     rules, pid, digest, one, ok = "Mac", r.pid, r.digest, r.one, r.ok
-    # the Applications folder
-    p = r.pc(rules)
-    p.game(GAME[rules], pid, digest, one)
-    out = ok(p, "the Applications folder", "-Answer", "y")
-    assert "a usual place" in out and p.at(GAME[rules]) in out, "the window does not say what was found where:\n" + out
-    assert os.path.isfile(p.at("home/Library/Application Support/JartinsLevelingGuide/uploader.txt")), "the notes are not in the Library"
-    private_folder(p.at("home/Library/Application Support/JartinsLevelingGuide"))
-    out = ok(p, "a second run", expect=[])
-    assert "Last time data was sent from this Mac" in out, out
-    # the other usual places, one at a time: the player's own Applications and Games, the shared folder, other disks
-    for place in ("home/Applications/World of Warcraft/_forever_", "home/Games/World of Warcraft/_forever_", "Users/Shared/World of Warcraft/_forever_",
-                  "Volumes/Games Disk/World of Warcraft/_forever_", "Volumes/Games Disk/Games/World of Warcraft/_forever_",
-                  "Volumes/Other/Applications/World of Warcraft/_forever_", "Volumes/Other/Blizzard/World of Warcraft/_forever_", "Applications/World of Warcraft"):
-        p = r.pc(rules)
-        p.game(place, pid, digest, one)
-        out = ok(p, place, "-Answer", "y")
-        assert "a usual place" in out and p.at(place) in out, out
-    odd = "Volumes/Other Disk/My Things/WoW [new] & 'old'/_forever_"   # a place nobody could guess, with letters that trip scripts
-    # Battle.net's list of its games
-    p = r.pc(rules)
-    p.game(odd, pid, digest, one)
-    p.write("Users/Shared/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28/%s\x12\x02us\x18\x02 \xff\xfe" % os.path.dirname(odd).encode("ascii"))
-    out = ok(p, "the folder named by Battle.net's list", "-Answer", "y")
-    assert "Battle.net's list" in out, out
-    # a game that is running: it will not always be running, so its folder is remembered
-    p = r.pc(rules)
-    p.game(odd, pid, digest, one)
-    p.write("running.txt", "/%s/World of Warcraft Forever.app/Contents/MacOS/World of Warcraft\n" % odd)
-    out = ok(p, "the game that is running", "-Answer", "y")
-    assert "the game that is running" in out, out
-    os.remove(p.at("running.txt"))
-    p.game(odd, pid, "121212", one)
-    ok(p, "the running game's folder at the next run")
-    if not WINDOWS:   # the Mac's own disk has a name among the other disks too (a link to the top): its game is found once
+    with r.case("the Applications folder, the notes and a second run"):
+        # the Applications folder
         p = r.pc(rules)
         p.game(GAME[rules], pid, digest, one)
-        os.makedirs(p.at("Volumes"))
-        os.symlink(p.top, p.at("Volumes/Macintosh HD"))
-        found_once(r, p, "the Mac's own disk among the other disks")
-    check_asking(r, rules, odd, "Where is World of Warcraft on this Mac?", "Finder")
-    check_not_possible(r, rules)
-    check_letters(r, rules)
-    p = r.pc(rules)
-    held_back(p, "A security setting on this Mac holds scripts back")
+        out = ok(p, "the Applications folder", "-Answer", "y")
+        assert "a usual place" in out and p.at(GAME[rules]) in out, "the window does not say what was found where:\n" + out
+        assert os.path.isfile(p.at("home/Library/Application Support/JartinsLevelingGuide/uploader.txt")), "the notes are not in the Library"
+        private_folder(p.at("home/Library/Application Support/JartinsLevelingGuide"))
+        out = ok(p, "a second run", expect=[])
+        assert "Last time data was sent from this Mac" in out, out
+    with r.case("the other usual places"):
+        # the other usual places, one at a time: the player's own Applications and Games, the shared folder, other disks
+        for place in ("home/Applications/World of Warcraft/_forever_", "home/Games/World of Warcraft/_forever_", "Users/Shared/World of Warcraft/_forever_",
+                      "Volumes/Games Disk/World of Warcraft/_forever_", "Volumes/Games Disk/Games/World of Warcraft/_forever_",
+                      "Volumes/Other/Applications/World of Warcraft/_forever_", "Volumes/Other/Blizzard/World of Warcraft/_forever_", "Applications/World of Warcraft"):
+            p = r.pc(rules)
+            p.game(place, pid, digest, one)
+            out = ok(p, place, "-Answer", "y")
+            assert "a usual place" in out and p.at(place) in out, out
+    odd = "Volumes/Other Disk/My Things/WoW [new] & 'old'/_forever_"   # a place nobody could guess, with letters that trip scripts
+    with r.case("the folder named by Battle.net's list"):
+        # Battle.net's list of its games
+        p = r.pc(rules)
+        p.game(odd, pid, digest, one)
+        p.write("Users/Shared/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28/%s\x12\x02us\x18\x02 \xff\xfe" % os.path.dirname(odd).encode("ascii"))
+        out = ok(p, "the folder named by Battle.net's list", "-Answer", "y")
+        assert "Battle.net's list" in out, out
+    with r.case("a game that is running"):
+        # a game that is running: it will not always be running, so its folder is remembered
+        p = r.pc(rules)
+        p.game(odd, pid, digest, one)
+        p.write("running.txt", "/%s/World of Warcraft Forever.app/Contents/MacOS/World of Warcraft\n" % odd)
+        out = ok(p, "the game that is running", "-Answer", "y")
+        assert "the game that is running" in out, out
+        os.remove(p.at("running.txt"))
+        p.game(odd, pid, "121212", one)
+        ok(p, "the running game's folder at the next run")
+    with r.case("the Mac's own disk among the other disks"):
+        if not WINDOWS:   # the Mac's own disk has a name among the other disks too (a link to the top): its game is found once
+            p = r.pc(rules)
+            p.game(GAME[rules], pid, digest, one)
+            os.makedirs(p.at("Volumes"))
+            os.symlink(p.top, p.at("Volumes/Macintosh HD"))
+            found_once(r, p, "the Mac's own disk among the other disks")
+    with r.case("asking for the folder"):
+        check_asking(r, rules, odd, "Where is World of Warcraft on this Mac?", "Finder")
+    with r.case("a system that cannot start anything at sign-in"):
+        check_not_possible(r, rules)
+    with r.case("other letters in folder names"):
+        check_letters(r, rules)
+    with r.case("a security setting that holds scripts back"):
+        p = r.pc(rules)
+        held_back(p, "A security setting on this Mac holds scripts back")
 
 
 def check_linux(r):
@@ -2073,83 +2107,96 @@ def check_linux(r):
               ("Steam as a Flatpak", "home/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/compatdata/1/pfx/drive_c/World of Warcraft/_forever_"),
               ("Bottles", "home/.local/share/bottles/bottles/Gaming/drive_c/Program Files (x86)/World of Warcraft/_forever_"),
               ("Bottles as a Flatpak", "home/.var/app/com.usebottles.bottles/data/bottles/bottles/Gaming/drive_c/World of Warcraft/_forever_"))
-    for what, place in places:
+    with r.case("the usual places, the notes and a second run"):
+        for what, place in places:
+            p = r.pc(rules)
+            p.game(place, pid, digest, one)
+            out = ok(p, what, "-Answer", "y")
+            assert "a usual place" in out and p.at(place) in out, "%s: the window does not say what was found where:\n%s" % (what, out)
+        # the notes: where the XDG rules put a program's own data
+        assert os.path.isfile(p.at("home/.local/share/JartinsLevelingGuide/uploader.txt")), "the notes are not in .local/share"
+        private_folder(p.at("home/.local/share/JartinsLevelingGuide"))
+        out = ok(p, "a second run", expect=[])
+        assert "Last time data was sent from this computer" in out, out
+    with r.case("XDG_DATA_HOME"):
         p = r.pc(rules)
-        p.game(place, pid, digest, one)
-        out = ok(p, what, "-Answer", "y")
-        assert "a usual place" in out and p.at(place) in out, "%s: the window does not say what was found where:\n%s" % (what, out)
-    # the notes: where the XDG rules put a program's own data
-    assert os.path.isfile(p.at("home/.local/share/JartinsLevelingGuide/uploader.txt")), "the notes are not in .local/share"
-    private_folder(p.at("home/.local/share/JartinsLevelingGuide"))
-    out = ok(p, "a second run", expect=[])
-    assert "Last time data was sent from this computer" in out, out
-    p = r.pc(rules)
-    p.game(GAME[rules], pid, digest, one)
-    p.more["XDG_DATA_HOME"] = p.at("home/my data")
-    ok(p, "XDG_DATA_HOME is set", "-Answer", "y")
-    assert os.path.isfile(p.at("home/my data/JartinsLevelingGuide/uploader.txt")) and not os.path.exists(p.at("home/.local/share/JartinsLevelingGuide")), "the notes did not go where XDG_DATA_HOME says"
-    private_folder(p.at("home/my data/JartinsLevelingGuide"))
-    # ... and a test never writes outside its made-up computer, whatever the settings of the real one say
-    p = r.pc(rules)
-    p.game(GAME[rules], pid, digest, one)
-    p.more["XDG_DATA_HOME"], p.more["WINEPREFIX"] = os.path.join(r.tmp, "outside"), os.path.join(r.tmp, "outside", "prefix")
-    there = os.path.join(r.tmp, "outside", "prefix", "drive_c", "World of Warcraft", "_forever_", "WTF", "Account", "ELSEWHERE", "SavedVariables")
-    os.makedirs(there)   # a game with another install's data: were it looked at, it would be sent
-    io.open(os.path.join(there, "JartinsLevelingGuide.lua"), "w", encoding="utf-8", newline="").write(
-        saved_file("0a0b0c", "abcdef", [one[0].replace("JLG1." + pid, "JLG1.0a0b0c")]))
-    out = ok(p, "settings that name folders outside the made-up computer", "-Answer", "y")
-    assert os.listdir(os.path.join(r.tmp, "outside")) == ["prefix"] and "outside" not in out and os.path.isfile(p.state), "a test left its made-up computer:\n" + out
-    if not WINDOWS:   # Steam's folder is often a link to its other place: the game there is found once
+        p.game(GAME[rules], pid, digest, one)
+        p.more["XDG_DATA_HOME"] = p.at("home/my data")
+        ok(p, "XDG_DATA_HOME is set", "-Answer", "y")
+        assert os.path.isfile(p.at("home/my data/JartinsLevelingGuide/uploader.txt")) and not os.path.exists(p.at("home/.local/share/JartinsLevelingGuide")), "the notes did not go where XDG_DATA_HOME says"
+        private_folder(p.at("home/my data/JartinsLevelingGuide"))
+    with r.case("settings that name folders outside the made-up computer"):
+        # ... and a test never writes outside its made-up computer, whatever the settings of the real one say
         p = r.pc(rules)
-        p.game(places[3][1], pid, digest, one)
-        os.makedirs(p.at("home/.steam"))
-        os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/steam"))
-        os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/root"))
-        found_once(r, p, "Steam's folder under three names")
-    # the folder WINEPREFIX names
-    p = r.pc(rules)
-    p.game("home/somewhere else/my prefix/drive_c/Program Files/World of Warcraft/_forever_", pid, digest, one)
-    code, out, reqs = p.run("-Answer", "y")
-    assert code == 2 and not reqs and "Could not find the game folder" in out, "a game in a place nobody names: %d %s" % (code, out)
-    p.more["WINEPREFIX"] = p.at("home/somewhere else/my prefix")
-    ok(p, "the folder WINEPREFIX names", "-Answer", "y")
-    # Battle.net's list inside Wine's folder names the game's folder as Windows would
-    p = r.pc(rules)
-    p.game("home/.wine/drive_c/My Things/Blizz/World of Warcraft/_forever_", pid, digest, one)
-    p.write("home/.wine/drive_c/ProgramData/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28C:/My Things/Blizz/World of Warcraft\x12\x02us\x18\x02 \xff\xfe")
-    out = ok(p, "Battle.net's list inside Wine's folder", "-Answer", "y")
-    assert "Battle.net's list" in out, out
-    if not WINDOWS:   # ... and on another drive letter, which Wine keeps as a link
+        p.game(GAME[rules], pid, digest, one)
+        p.more["XDG_DATA_HOME"], p.more["WINEPREFIX"] = os.path.join(r.tmp, "outside"), os.path.join(r.tmp, "outside", "prefix")
+        there = os.path.join(r.tmp, "outside", "prefix", "drive_c", "World of Warcraft", "_forever_", "WTF", "Account", "ELSEWHERE", "SavedVariables")
+        os.makedirs(there)   # a game with another install's data: were it looked at, it would be sent
+        io.open(os.path.join(there, "JartinsLevelingGuide.lua"), "w", encoding="utf-8", newline="").write(
+            saved_file("0a0b0c", "abcdef", [one[0].replace("JLG1." + pid, "JLG1.0a0b0c")]))
+        out = ok(p, "settings that name folders outside the made-up computer", "-Answer", "y")
+        assert os.listdir(os.path.join(r.tmp, "outside")) == ["prefix"] and "outside" not in out and os.path.isfile(p.state), "a test left its made-up computer:\n" + out
+    with r.case("Steam's folder under three names"):
+        if not WINDOWS:   # Steam's folder is often a link to its other place: the game there is found once
+            p = r.pc(rules)
+            p.game(places[3][1], pid, digest, one)
+            os.makedirs(p.at("home/.steam"))
+            os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/steam"))
+            os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/root"))
+            found_once(r, p, "Steam's folder under three names")
+    with r.case("the folder WINEPREFIX names"):
+        # the folder WINEPREFIX names
         p = r.pc(rules)
-        p.game("mnt/second disk/Spiele/World of Warcraft/_forever_", pid, digest, one)
-        os.makedirs(p.at("home/.wine/drive_c"))
-        os.makedirs(p.at("home/.wine/dosdevices"))
-        os.symlink(p.at("mnt/second disk"), p.at("home/.wine/dosdevices/d:"))
-        p.write("home/.wine/drive_c/ProgramData/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28D:\\Spiele\\World of Warcraft\x12\x02us\x18\x02 \xff\xfe")
-        out = ok(p, "Battle.net's list names another drive letter", "-Answer", "y")
+        p.game("home/somewhere else/my prefix/drive_c/Program Files/World of Warcraft/_forever_", pid, digest, one)
+        code, out, reqs = p.run("-Answer", "y")
+        assert code == 2 and not reqs and "Could not find the game folder" in out, "a game in a place nobody names: %d %s" % (code, out)
+        p.more["WINEPREFIX"] = p.at("home/somewhere else/my prefix")
+        ok(p, "the folder WINEPREFIX names", "-Answer", "y")
+    with r.case("Battle.net's list inside Wine's folder"):
+        # Battle.net's list inside Wine's folder names the game's folder as Windows would
+        p = r.pc(rules)
+        p.game("home/.wine/drive_c/My Things/Blizz/World of Warcraft/_forever_", pid, digest, one)
+        p.write("home/.wine/drive_c/ProgramData/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28C:/My Things/Blizz/World of Warcraft\x12\x02us\x18\x02 \xff\xfe")
+        out = ok(p, "Battle.net's list inside Wine's folder", "-Answer", "y")
         assert "Battle.net's list" in out, out
-    # capital and small letters: the game inside Wine does not care how a folder is written, Linux does
-    p = r.pc(rules)
-    small = "home/.wine/drive_c/program files (x86)/world of warcraft/_forever_"
-    p.game(small, pid, digest, one, parts=("wtf", "account", "savedvariables", "jartinslevelingguide.lua"))
-    log = combat_log.Log(); log.zone(2970); log.fight()
-    p.write(small + "/logs/wowcombatlog-123026_190000.txt", log.text())
-    code, out, reqs = p.run("-Answer", "yy")
-    got = answers(reqs)
-    assert code == 0 and got[:1] == one and len(got) == 2, "small letters everywhere: %d, %d requests\n%s" % (code, len(got), out)
-    combat_log.same(r.reader, got[1:], log)
+    with r.case("Battle.net's list names another drive letter"):
+        if not WINDOWS:   # ... and on another drive letter, which Wine keeps as a link
+            p = r.pc(rules)
+            p.game("mnt/second disk/Spiele/World of Warcraft/_forever_", pid, digest, one)
+            os.makedirs(p.at("home/.wine/drive_c"))
+            os.makedirs(p.at("home/.wine/dosdevices"))
+            os.symlink(p.at("mnt/second disk"), p.at("home/.wine/dosdevices/d:"))
+            p.write("home/.wine/drive_c/ProgramData/Battle.net/Agent/product.db", b"\x0a\x15\x0a\x03wow\x1a\x62\x0a\x28D:\\Spiele\\World of Warcraft\x12\x02us\x18\x02 \xff\xfe")
+            out = ok(p, "Battle.net's list names another drive letter", "-Answer", "y")
+            assert "Battle.net's list" in out, out
+    with r.case("capital and small letters"):
+        # capital and small letters: the game inside Wine does not care how a folder is written, Linux does
+        p = r.pc(rules)
+        small = "home/.wine/drive_c/program files (x86)/world of warcraft/_forever_"
+        p.game(small, pid, digest, one, parts=("wtf", "account", "savedvariables", "jartinslevelingguide.lua"))
+        log = combat_log.Log(); log.zone(2970); log.fight()
+        p.write(small + "/logs/wowcombatlog-123026_190000.txt", log.text())
+        code, out, reqs = p.run("-Answer", "yy")
+        got = answers(reqs)
+        assert code == 0 and got[:1] == one and len(got) == 2, "small letters everywhere: %d, %d requests\n%s" % (code, len(got), out)
+        combat_log.same(r.reader, got[1:], log)
     # a game that is running is not looked for on Linux: the program that runs there is Wine's own
     odd = "srv/My Things/WoW [new] & 'old'/_forever_"
-    p = r.pc(rules)
-    p.game(odd, pid, digest, one)
-    p.write("running.txt", "/%s/Wow.exe\n" % odd)
-    code, out, reqs = p.run("-Answer", "y")
-    assert code == 2 and not reqs and "Could not find the game folder" in out, "a running game on Linux: %d %s" % (code, out)
-    check_asking(r, rules, odd, "Where is World of Warcraft on this computer?", "drive_c")
-    check_not_possible(r, rules)
-    check_letters(r, rules)
-    p = r.pc(rules)
-    held_back(p, "A security setting on this computer holds scripts back")
+    with r.case("a game that is running is not looked for"):
+        p = r.pc(rules)
+        p.game(odd, pid, digest, one)
+        p.write("running.txt", "/%s/Wow.exe\n" % odd)
+        code, out, reqs = p.run("-Answer", "y")
+        assert code == 2 and not reqs and "Could not find the game folder" in out, "a running game on Linux: %d %s" % (code, out)
+    with r.case("asking for the folder"):
+        check_asking(r, rules, odd, "Where is World of Warcraft on this computer?", "drive_c")
+    with r.case("a system that cannot start anything at sign-in"):
+        check_not_possible(r, rules)
+    with r.case("other letters in folder names"):
+        check_letters(r, rules)
+    with r.case("a security setting that holds scripts back"):
+        p = r.pc(rules)
+        held_back(p, "A security setting on this computer holds scripts back")
 
 
 class Result:
@@ -2184,24 +2231,52 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
                                                                                          os.environ.get("JLG_POWERSHELL") or ("powershell.exe" if WINDOWS else "pwsh")))
     which = "%s %s on %s" % (("Windows PowerShell" if not core() else "PowerShell"), edition()[1], REAL)
     check_reads()
-    harness.check_listing()   # (a Mac and Linux: what the checks that nothing still runs rest on)
     tmp = scratch(avoid=combat_log.SECRET + PRIVATE)
     server, url = serve()
     r = Round(tmp, url, blob or made_up_blob(), reader or combat_reader)
+    go = r.go
+    go.say = say
+
+    def after():
+        """In a run that goes on after a failure: what the failed stretch left is ended and emptied, so that the
+        next one begins as if nothing had been before it."""
+        Form.hold.set()
+        left = end_all(tmp)
+        Form.seen[:] = []
+        if left:
+            say("  ended, because the failed stretch left it running:\n    " + "\n    ".join(left))
+    go.after = after
 
     def part(name, what, f, *args):
         if name not in only:
             return None
-        began = time.time()
+        began, before = time.time(), len(go.bad)
+        go.where = "the part \"%s\" (%s), with %s" % (name, what, which)
         try:
             got = f(*args)
         except AssertionError as e:   # said once more with where it was: the part, the system, the PowerShell
-            raise AssertionError("FAILED in the part \"%s\" (%s), with %s:\n%s" % (name, what, which, e))
+            if not go.on:
+                raise AssertionError("FAILED in the part \"%s\" (%s), with %s:\n%s" % (name, what, which, e))
+            go.keep("", e)
+        except Exception as e:
+            if not go.on:
+                raise
+            go.keep("", e)
+        finally:
+            go.where = ""
+        if len(go.bad) > before:   # (only in a run that goes on)
+            say("  %s: FAILED, %d failure(s) in %d s" % (what, len(go.bad) - before, time.time() - began))
+            return None
         say("  %s: passed in %d s" % (what, time.time() - began))
         done.append(what + (" (%s)" % got if got else ""))
         return got
 
     try:
+        if not WINDOWS:   # what every check that nothing still runs rests on
+            go.where = "what comes before the parts, with %s" % which
+            with r.case("the system's list of what runs"):
+                harness.check_listing()
+            go.where = ""
         for x in play:
             part("sending", "sending by hand, %s" % x, check_sending, r, x)
         if "Windows" in play:
@@ -2223,6 +2298,10 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
             part("background", "the file of the part that stays", check_watch_file, r)
             part("background", "the part that stays", check_background, r)
         left = end_all(tmp)
+        if go.bad:   # (only in a run that goes on after a failure)
+            if left:
+                say("  %d PowerShell(s) of the tests were still running at the end (they were ended):\n    %s" % (len(left), "\n    ".join(left)))
+            raise go.failed("the uploader's tests with %s, on %d made-up computers" % (which, r.count), passed=done)
         assert not left, "%d PowerShell(s) of the tests were still running at the end (they were ended):\n%s" % (len(left), "\n".join(left))
         if harness.LATE:   # no fault by itself: the part that stays was ended by force, and had just started a run
             say("  note: started while the part that stays was being ended, and ended too:\n    " + "\n    ".join(harness.LATE))
