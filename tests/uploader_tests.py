@@ -1757,7 +1757,9 @@ def check_not_possible(r, rules):
         # by hand: sent, and the same sentence in the place of the question
         out = r.ok(p, "%s, %s, by hand" % (rules, what), "-Answer", "y")
         assert "not possible here" in out and "auto" not in p.remembered(), out
-        left = {f for f in set(listing(p.at("home"))) - before if not f.startswith(os.path.dirname(p.state))}
+        # (the notes, their folder and the folders made on the way to it are the notes' own: they are there after any run)
+        notes = os.path.dirname(p.state)
+        left = {f for f in set(listing(p.at("home"))) - before if not f.startswith(notes) and not notes.startswith(f)}
         assert not left and not os.path.exists(p.entry) and not os.path.lexists(p.link), "%s, %s: something was made for automatic sending: %s" % (rules, what, sorted(left))
         return p
 
