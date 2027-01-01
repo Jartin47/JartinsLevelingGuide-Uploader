@@ -98,8 +98,9 @@ What is not sent
 ----------------
 - No character names, account names, realm, guild or friends.
 - No chat, gear, gold, bags, talents or settings.
-- With the quest data: no record of where you have been or when you played. (The combat numbers name the day and
-  the dungeon or continent.)
+- With the quest data: no record of where you have been or when you played. The one time in it is when the game
+  last saved the guide's data (your last logout or /reload), so that the newest record counts. (The combat
+  numbers name the day and the dungeon or continent.)
 - No folder names, and nothing else about your PC.
 The program reads the codes out of the saved file and nothing else from it. To find the game it looks at the
 folders around its own, the game's entry in Windows' list of programs, Battle.net's list of its games, a game
