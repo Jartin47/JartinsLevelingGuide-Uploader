@@ -707,7 +707,8 @@ def check_combat(r, rules):
 
 def check_background(r):
     """Windows: with automatic sending on, one process stays, watches the saved file and sends when the game wrote it
-    (tests 25 to 34, and 47 and 48: nothing is sent, and no run is started, before the yes to sending itself).
+    (tests 25 to 34, and 47 and 48: nothing is sent, and no run is started, before the yes to sending itself; and 50:
+    the copy of itself that the program keeps on the PC goes with automatic sending, and nothing else does).
 
     The times in here are the program's own, shortened (-Pace): it looks every second, a saved file has to stand still
     for 2 seconds, 6 seconds pass between two sends, and a failed send is tried again after 3. No check rests on this
@@ -1075,12 +1076,233 @@ def check_background(r):
         until("test 48: after the yes the part that stays sends by itself", lambda: sent_digest() == "bbbb48")
         assert stays(p)["pid"] == n, "test 48: the part that stays is another one"
 
+        # 50. (1.4.0) The copy of itself that the program keeps on the PC, for a folder on the network, goes with
+        #     automatic sending: a no deletes what the program put there and then the folder, and nothing else. Not the
+        #     program's notes beside it, not the folder that was unpacked, not a folder of that name the program did
+        #     not mark as its own (an older version's copy, or the player's), nothing that lies deeper in it, and
+        #     nothing a link leads to. Until 1.2.1 the copy stayed.
+        mark = re.search(r"(?m)^\$CopyMark = '([^']+)'", raw("upload.ps1").decode("ascii")).group(1)
+        whole = sorted(["Automatic sending on or off.cmd", "LICENSE", "README.txt", "Send my data.cmd", "upload.ps1", mark])
+        made = set()
+        start = lambda: dict(consent="1", **{"sent__" + pid: "%s 1" % digest})   # the notes of a PC that sent its saved file before
+
+        def copy_here(p):
+            """Automatic sending on this made-up PC is switched on so that it runs from a copy beside the notes. Where
+            Windows shows this PC's own disk as a network folder, the program makes the copy itself, asked from there.
+            Else the test puts the same files there, with the file the program marks its copy with, and starts the
+            program in them. Gives the folder the player unpacked (where the program is started by hand) and the copy."""
+            far = "\\\\localhost\\%s$%s" % (p.tool[0], p.tool[2:])
+            local = p.at("state/Uploader")
+            if os.path.exists(os.path.join(far, "upload.ps1")):
+                code, out, reqs = p.run("-Setup", "-Answer", "yyn", tool=far)
+                assert code == 0 and "Copied" in out and '"Automatic sending on or off" takes the copy away again.' in out and "It is running now" in out, \
+                    "test 50, the program makes its copy: %d\n%s" % (code, out)
+                made.add("the program made the copy itself, from a network folder")
+            else:
+                far = p.tool
+                os.makedirs(local)
+                for name in whole:
+                    if name != mark:
+                        shutil.copy(os.path.join(p.tool, name), local)
+                io.open(os.path.join(local, mark), "w", encoding="ascii", newline="").write("the test put this here, as the program does\r\n")
+                p.make_shortcut(os.path.join(local, "Send my data.cmd"))
+                p.remember(auto="1", **start())
+                code, out, reqs = p.run("-Auto", launcher=True, tool=local)
+                assert code == 0 and out.strip() == "", "test 50, automatic sending starts from the copy: %d %r" % (code, out)
+                made.add("the test made the copy (Windows shows no network folder here)")
+            assert sorted(os.listdir(local)) == whole, "test 50: the copy holds %s" % sorted(os.listdir(local))
+            assert stays(p) and os.path.normcase("dir=" + local) in os.path.normcase(watch_text(p)), "test 50: the copy is not the one that runs: " + watch_text(p)
+            assert os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(local, "Send my data.cmd")), "test 50: the shortcut leads to %s" % p.shortcut()
+            return far, local
+
+        def apart(p):
+            """Every file and folder of the made-up PC but its temporary ones, by name."""
+            return set(k for k in listing(p.top) if not os.path.normcase(k).startswith(os.path.normcase(p.at("temp"))))
+
+        # a no, in the folder that was unpacked: the copy goes, with what an automatic send wrote into it. All else stays
+        p = pc(**start())
+        p.save(digest)
+        far, local = copy_here(p)
+        idle()
+        n = stays(p)["pid"]
+        io.open(os.path.join(local, "combat-numbers-last-sent.txt"), "w", encoding="ascii").write("as an automatic send writes it\n")
+        p.write("state/keep me.txt", "beside the copy\r\n")
+        p.write("state/Uploader two/upload.ps1", "another folder\r\n")
+        before = apart(p)
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=far)
+        flat = " ".join(out.split())
+        assert code == 0 and "Automatic sending is off, and nothing of it is running." in flat and "The copy of this program on this PC was deleted too:" in flat \
+            and os.path.normcase(local) in os.path.normcase(out), "test 50, a no: %d\n%s" % (code, out)
+        assert not os.path.exists(local), "test 50: after a no the copy is still there: %s" % sorted(os.listdir(local))
+        until("test 50: its process", lambda: not alive(n))
+        gone, new = before - apart(p), apart(p) - before
+        ours = set(os.path.join(local, name) for name in whole + ["combat-numbers-last-sent.txt", ""]) | {p.lnk, p.state + ".watch"}
+        assert gone == ours and not new - {p.runs}, "test 50: a no took away, or made, more than it may.\nGone that should be there: %s\nStill there: %s\nNew: %s" % (
+            sorted(gone - ours), sorted(ours - gone), sorted(new))
+        kept = p.remembered()
+        assert kept.get("auto") == "0" and kept.get("consent") == "1" and kept.get("sent." + pid, "").startswith(digest), "test 50: the program's notes did not stay: %s" % kept
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=far)   # once more: nothing is there, and nothing is said about a copy
+        assert code == 0 and "copy of this program" not in out and apart(p) - {p.runs} == before - ours - {p.runs}, "test 50, a no once more: %d\n%s" % (code, out)
+
+        # the copy is the program that is running, 1: the part that stays. The notes say off and no window is there to
+        # take the copy away (as when it was still busy at the no): it does that itself, at its own end
+        p = pc(**start())
+        p.save(digest)
+        far, local = copy_here(p)
+        idle()
+        n = stays(p)["pid"]
+        p.remember(auto="0", **start())
+        until("test 50: the part that stays ends when the notes say off", lambda: not stays(p) and not alive(n))
+        assert not os.path.exists(local), "test 50: the part that stays ran from the copy, and left it at its own end: %s" % sorted(os.listdir(local))
+        assert p.remembered() == dict(p.remembered(), auto="0", consent="1") and os.path.isdir(p.tool), "test 50: the notes after it: %s" % p.remembered()
+        # ... but notes that are gone are no "no": it ends, and leaves the copy
+        p = pc(**start())
+        p.save(digest)
+        far, local = copy_here(p)
+        idle()
+        n = stays(p)["pid"]
+        for i in range(100):
+            try:
+                os.remove(p.state)
+                break
+            except PermissionError:   # the program is reading it at this moment
+                time.sleep(0.05)
+        until("test 50: the part that stays ends when the notes are gone", lambda: not stays(p) and not alive(n))
+        assert sorted(os.listdir(local)) == whole, "test 50: the notes were gone, which is no \"no\", and the copy was touched: %s" % sorted(os.listdir(local))
+
+        # the copy is the program that is running, 2: the window itself, started in the copy's folder by its start file,
+        # as a double-click there does. It cannot delete the folder it runs from, says so, and comes to its end; the
+        # part that stays, which ended while that window was open, left the copy too. A no in the unpacked folder takes it
+        p = pc(**start())
+        p.save(digest)
+        far, local = copy_here(p)
+        idle()
+        n = stays(p)["pid"]
+        key = "Press any key" if p.real_launcher() else ""   # what the .cmd file says at its end
+        own = subprocess.run(p.command("-Setup", launcher=True, tool=local), capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                             env=p.env(True), input="n\nn\n\n", cwd=local)
+        said = (own.stdout or "") + (own.stderr or "")
+        flat = " ".join(said.split())
+        assert "Automatic sending is off, and nothing of it is running." in flat and key in said and "cannot be found" not in said and \
+            "This window was started in the copy of this program on this PC, and a window cannot delete the folder it runs from." in flat, \
+            "test 50, a no in a window that was started in the copy: %d\n%s" % (own.returncode, said)
+        until("test 50: its process", lambda: not alive(n))
+        assert sorted(os.listdir(local)) == whole and not p.shortcut() and p.remembered().get("auto") == "0", \
+            "test 50: a window started in the copy: the copy holds %s, the shortcut leads to %s, the notes say %s" % (sorted(os.listdir(local)), p.shortcut(), p.remembered())
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=far)
+        assert code == 0 and "The copy of this program on this PC was deleted too:" in out and not os.path.exists(local), "test 50, a no in the unpacked folder afterwards: %d\n%s" % (code, out)
+
+        # a send is still going when the no comes. There is one run at a time: the window says to wait, and changes
+        # nothing, the copy least of all. Once the send is done, a no works and takes the copy
+        for n_try in range(TRIES):
+            p = pc(**start())
+            p.save(digest)
+            far, local = copy_here(p)
+            idle()
+            n = stays(p)["pid"]
+            Form.seen[:] = []
+            Form.hold.clear()   # the form keeps the next request waiting
+            try:
+                p.save("dddd50")
+                until("test 50: a send has begun", lambda: Form.seen)
+                began = time.time()
+                off = subprocess.run(p.command("-Setup", "-Answer", "nn", tool=far), capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                                     env=p.env(), stdin=subprocess.DEVNULL)
+                took = time.time() - began
+                there = sorted(os.listdir(local)), p.remembered().get("auto"), (stays(p) or {}).get("pid"), bool(p.shortcut())
+            finally:
+                Form.hold.set()
+            if took < 100:
+                break
+            # the form holds a send for 120 seconds at most; a switching-off that took this computer nearly as long
+            # says nothing about a send that is still going
+            until("test 50, played again: the send that was going is finished", lambda: sent_digest() == "dddd50")
+        else:
+            raise AssertionError("this computer took longer than 100 s for one run that switches automatic sending off, %d times over (last time %d s): nothing can be said about a send that is still going" % (TRIES, took))
+        assert off.returncode == 2 and "This program is already running, perhaps sending by itself just now. Wait a minute, then run it again." in off.stdout, \
+            "test 50, a no while a send is going (%d s): %d\n%s" % (took, off.returncode, off.stdout)
+        assert there == (whole, "1", n, True), "test 50: a run that was told to wait changed something (the copy, automatic sending in the notes, the part that stays, the shortcut): %s" % (there,)
+        until("test 50: the send that was going is finished", lambda: sent_digest() == "dddd50")
+        idle()
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=far)
+        assert code == 0 and "nothing of it is running" in out and "The copy of this program on this PC was deleted too:" in out and not os.path.exists(local), \
+            "test 50, a no after the send: %d\n%s" % (code, out)
+        until("test 50: its process", lambda: not alive(n))
+
+        # something lies in the copy that the program did not put there: that stays, and the folder with it
+        p = pc(**start())
+        p.save(digest)
+        far, local = copy_here(p)
+        idle()
+        n = stays(p)["pid"]
+        io.open(os.path.join(local, "my own notes.txt"), "w", encoding="ascii").write("the player's\n")
+        os.makedirs(os.path.join(local, "deeper"))
+        shutil.copy(os.path.join(p.tool, "upload.ps1"), os.path.join(local, "deeper"))   # by its name the program's; where it lies, not
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=far)
+        flat = " ".join(out.split())
+        assert code == 0 and "The copy of this program on this PC was deleted too. Its folder stays, because something lies in it that this program did not put there:" in flat, \
+            "test 50, a no with the player's own files in the copy: %d\n%s" % (code, out)
+        assert sorted(os.listdir(local)) == ["deeper", "my own notes.txt"] and os.listdir(os.path.join(local, "deeper")) == ["upload.ps1"], \
+            "test 50: with the player's own files in the copy, a no left %s" % sorted(listing(local))
+        until("test 50: its process", lambda: not alive(n))
+
+        # a folder of that name which the program did not mark as its copy: version 1.2.1 and older left theirs so, and
+        # a player may put one there. It is never touched: not by a no in another folder (which says that it stays),
+        # not by a no in that folder itself, not by the part that stays when that runs from it
+        p = pc(auto="1", **start())
+        p.save(digest)
+        local = tool_copy(SRC, p.at("state/Uploader"))
+        unmarked = sorted(os.listdir(local))
+        assert mark not in unmarked
+        p.make_shortcut(os.path.join(local, "Send my data.cmd"))
+        code, out, reqs = p.run("-Auto", launcher=True, tool=local)
+        assert code == 0 and out.strip() == "" and stays(p), "test 50, automatic sending from a folder the program did not mark: %d %r" % (code, out)
+        idle()
+        n = stays(p)["pid"]
+        code, out, reqs = p.run("-Setup", "-Answer", "nn")
+        flat = " ".join(out.split())
+        assert code == 0 and "nothing of it is running" in flat and "a copy of this program that this version did not put there: an older version did, or you. It stays." in flat \
+            and os.path.normcase(local) in os.path.normcase(out), "test 50, a no beside a folder the program did not mark: %d\n%s" % (code, out)
+        until("test 50: its process", lambda: not alive(n))
+        assert sorted(os.listdir(local)) == unmarked, "test 50: a folder the program did not mark was touched by a no: %s" % sorted(os.listdir(local))
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=local)
+        assert code == 0 and "copy of this program" not in out and sorted(os.listdir(local)) == unmarked, "test 50, a no in a folder the program did not mark: %d\n%s" % (code, out)
+        p.remember(auto="1", **start())
+        p.make_shortcut(os.path.join(local, "Send my data.cmd"))
+        code, out, reqs = p.run("-Auto", launcher=True, tool=local)
+        assert code == 0 and stays(p), "test 50, automatic sending from that folder once more: %d %r" % (code, out)
+        idle()
+        n = stays(p)["pid"]
+        p.remember(auto="0", **start())
+        until("test 50: the part that stays ends when the notes say off", lambda: not stays(p) and not alive(n))
+        assert sorted(os.listdir(local)) == unmarked, "test 50: the part that stays ran from a folder the program did not mark, and touched it at its end: %s" % sorted(os.listdir(local))
+
+        # a folder of that name that only leads to another folder (a link), which looks like a copy of the program's
+        # to the last file: nothing in the folder it leads to is touched
+        p = pc(auto="0", **start())
+        p.save(digest)
+        link, elsewhere = p.at("state/Uploader"), p.at("drives/D/Elsewhere")
+        os.makedirs(elsewhere)
+        for name in whole:
+            shutil.copy(os.path.join(p.tool, name) if name != mark else os.path.join(p.tool, "LICENSE"), os.path.join(elsewhere, name))
+        linked = "a link in the copy's place was NOT tested (Windows made none here)"
+        if subprocess.run(["cmd", "/c", "mklink", "/J", link, elsewhere], capture_output=True).returncode == 0 and os.path.exists(os.path.join(link, mark)):
+            try:
+                code, out, reqs = p.run("-Setup", "-Answer", "nn")
+                flat = " ".join(out.split())
+                assert code == 0 and "The copy of this program on this PC could not be deleted (it is a link to another folder)." in flat, "test 50, a no with a link in the copy's place: %d\n%s" % (code, out)
+                assert sorted(os.listdir(elsewhere)) == whole and os.path.exists(link), "test 50: what a link in the copy's place leads to was touched: %s" % sorted(os.listdir(elsewhere))
+            finally:
+                os.rmdir(link)   # the link itself; what it leads to stays
+            linked = "a link in the copy's place too"
+        copied = "; ".join(sorted(made)) + "; " + linked
+
         # 34. the program on a network folder (this PC's own, by its network name, where Windows allows that)
         p = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
         p.save(digest)
         far = "\\\\localhost\\%s$%s" % (p.tool[0], p.tool[2:])
         if not os.path.exists(os.path.join(far, "upload.ps1")):
-            return "a network folder was NOT tested (Windows shows none here)"
+            return copied + "; automatic sending from a network folder was NOT tested (Windows shows none here)"
         p.make_shortcut(os.path.join(far, "Send my data.cmd"))
         code, out, reqs = p.run("-Auto", launcher=True, tool=far)   # at sign-in, never asked anything: it works from there as before
         assert code == 0 and out.strip() == "" and stays(p), "automatic from a network folder: %d %r" % (code, out)
@@ -1107,7 +1329,7 @@ def check_background(r):
         here = subprocess.run(p.command(launcher=True, tool=far), capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL,
                               env=p.env(True), cwd=os.environ["SystemRoot"])
         assert here.returncode == 0 and "Automatic sending is running" in here.stdout, here.stdout
-        return "a network folder too"
+        return copied + "; automatic sending from a network folder too"
     finally:
         for p in pcs:   # nothing that a test started stays
             end_all(p.top)

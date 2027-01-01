@@ -153,9 +153,25 @@ Automatic sending: what a yes sets up on Windows
   Windows key and R, type shell:startup and press Enter.) At sign-in it starts "Send my data" in this folder,
   which starts the part that stays and closes again.
 - Only when this folder is on the network and you say yes to one more question: a copy of the program in
-  %LOCALAPPDATA%\JartinsLevelingGuide\Uploader, which the shortcut then starts.
+  %LOCALAPPDATA%\JartinsLevelingGuide\Uploader, which the shortcut then starts. The copy is upload.ps1,
+  "Send my data.cmd", "Automatic sending on or off.cmd", README.txt, LICENSE, and one small file, "This is a
+  copy.txt", by which the program knows the copy as its own.
 - To switch it off: double-click "Automatic sending on or off" and answer n. That ends the part that stays at
-  once and takes the shortcut away. A copy in %LOCALAPPDATA% stays: delete that folder if you like.
+  once, takes the shortcut away, and deletes that copy: the files just named, "combat-numbers-last-sent.txt"
+  if an automatic send wrote it there, and then the folder Uploader. Nothing else is deleted. The program's
+  notes, which lie beside that folder, stay (see "Changing your mind").
+  The window says what became of the copy. It stays, or a part of it does, in these cases:
+  - The part that stays is still busy when you answer. It ends as soon as it is done, and the copy is
+    deleted then. (While a send is going, the window says to wait a minute, and changes nothing.)
+  - You started "Automatic sending on or off" inside the copy's own folder. A window cannot delete the folder
+    it runs from. Delete it yourself when the window is closed, or answer n once more in this folder.
+  - Windows does not let a file go, because another program has it open. Delete the folder yourself, or
+    answer n once more.
+  - Something lies in the folder that the program did not put there. That stays, and the folder with it.
+  - The copy was made by version 1.2.1 or an older one. Those left no "This is a copy.txt", so this version
+    cannot tell such a copy from a folder you put there yourself, and leaves it alone. Delete it yourself if
+    you like. (When this version asks whether it may keep a copy there and you say yes, the copy is its own
+    from then on.)
 - If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes, and
   nothing starts at the next sign-in. The shortcut is still there and leads nowhere, and Windows says nothing
   about it. Delete the shortcut from the Startup folder by hand.
@@ -299,9 +315,9 @@ Stopping
 - The program keeps a few small files of its own in %LOCALAPPDATA%\JartinsLevelingGuide, and none is sent:
   uploader.txt (your answers, what it last sent, how far it read each combat log, combat numbers that still
   wait to be sent, the game folder if you typed it) and uploader-runs.txt (when it last ran and how that went,
-  ten lines at most); while automatic sending runs, uploader.txt.watch; and the folder Uploader, if you let it
-  keep a copy of itself there. Switch automatic sending off, then delete them, and the program asks you
-  everything again.
+  ten lines at most); while automatic sending runs, uploader.txt.watch; and, while automatic sending is on, the
+  folder Uploader, if you let it keep a copy of itself there (switching off deletes that folder). Switch
+  automatic sending off, then delete them, and the program asks you everything again.
   On a Mac the folder is Library/Application Support/JartinsLevelingGuide in your own folder. On Linux it is
   .local/share/JartinsLevelingGuide in your home folder (or in the folder XDG_DATA_HOME names). There only you
   can look into it. On those two uploader.txt also holds the game folder the program found, so that the part

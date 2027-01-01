@@ -101,6 +101,10 @@ what to delete by hand if the folder went first.
   on or off** before **Send my data** had ever asked "Send it?", nothing was ever sent, and nothing said so. Now
   **Automatic sending on or off** asks that question first, and with a no automatic sending stays off. If your PC
   is in that state from 1.2.1, start **Send my data** once and answer y.
+- Windows: switching automatic sending off now deletes the copy of itself that the program keeps on the PC when
+  its folder lies on the network, and the window says so. Until 1.2.1 that copy stayed. Only a copy this version
+  made is deleted (one that 1.2.1 left stays until this version has renewed it, with your yes), and the program's
+  notes beside it stay.
 - Windows: nothing else changes in what you see or are asked. One more fault is mended: now and then **Send my
   data** took the part that runs in the background for gone, and started it anew.
 - Nothing new is sent: not which system you use, and not which PowerShell.

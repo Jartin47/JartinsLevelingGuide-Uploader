@@ -108,6 +108,9 @@ $NoLog = 'No combat log was found for the numbers. To make one, type /combatlog 
 $ShellName = 'Windows PowerShell'
 if ($PSVersionTable.PSEdition -eq 'Core') { $ShellName = 'PowerShell 7 (pwsh)' }   # only when somebody started this script in it
 $NetworkNote = 'Automatic sending works only while the network folder this program lies on can be reached; better copy the folder onto this PC.'
+# Windows: the file this program puts into a copy it makes of itself (see Copy-Program). By it the copy is known as
+# the program's own, and only such a copy is ever taken away again.
+$CopyMark = 'This is a copy.txt'
 $epoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 $English = [System.Globalization.CultureInfo]::InvariantCulture
 $script:Answers = $Answer
@@ -121,6 +124,8 @@ $script:Uid = $null       # a Mac: the number launchd knows this user by, once i
 $script:Missing = $null   # why automatic sending cannot be set up on this system, once it was looked at
 $script:Said = ''         # what the system's tool that was run last wrote
 $script:CopyWhy = ''      # why the part that stays was ended in this run, when this run ended it
+$script:CopySaid = ''     # Windows: what became of the copy on this PC when automatic sending was switched off (see Tell-Copy)
+$script:CopyLater = $false   # Windows: that copy is left for later, since the part that stays was still busy (see End-Copy)
 $script:Kept = $true      # whether the state file could be written
 $script:NoAnswer = $false # whether the last question got no answer at all
 if ($Watch -or $Watched) { $Auto = $true }
@@ -214,6 +219,10 @@ function Note-Run([string]$word, [string]$text) {
 # (On Windows, that is: there such a window closes by itself. On a Mac and on Linux it is a terminal, which stays.)
 function Finish([int]$code, [string]$word, [string]$text) {
   if ($word -ne '') { Note-Run $word $text }
+  # Windows: a copy of this program that a no to automatic sending left for later, because the part that stays was
+  # still busy. That part takes it away at its own end, but not while a run is going. So when it has ended by now,
+  # the copy goes here.
+  if ($script:CopyLater) { try { if (-not (Read-Watch)) { Remove-Copy $false } } catch { } }
   if ($script:Lock) { $script:Lock.Close() }
   if ($OS -eq 'Windows' -and -not $Auto -and -not $env:JLG_LAUNCHER -and $Answer -eq '' -and -not [Console]::IsInputRedirected) {
     Write-Host ''
@@ -1725,12 +1734,118 @@ function Forget-Job {   # a Mac: launchd forgets what it was told to start
   Run-Tool 'launchctl' @('bootout', ('gui/' + (User-Number) + '/' + $AgentName)) | Out-Null
 }
 
-# A Mac: the copy in the Library goes with automatic sending. The folder this runs from goes only when the part
-# that stays asks for it, at its own end.
+# The copy of this program beside its notes goes with automatic sending: a Mac's in the Library, Windows' in
+# %LOCALAPPDATA%\JartinsLevelingGuide\Uploader. The folder this runs from goes only when the part that stays asks
+# for it, at its own end: a window that was started in that folder cannot take it away (on Windows its start file
+# would break off in the middle, and the folder would stay, empty).
+# On Windows only a copy this program made goes (Copy-Marked). And of that only what this program put there, file
+# by file and by name, and then the folder when it is empty: nothing is looked for inside it, so nothing that lies
+# deeper and nothing a link leads to is ever touched, and neither are the notes beside it.
+# $script:CopyLeft says afterwards why the folder is still there, when it is: 'other' (something lies in it that
+# this program did not put there; what it did put there is gone), or what Windows said.
 function Remove-Copy([bool]$own) {
+  $script:CopyLeft = ''
   $dir = Local-Dir
-  if ($OS -ne 'Mac' -or ((Inside $PSScriptRoot $dir) -and -not $own)) { return }
-  try { if ([System.IO.Directory]::Exists($dir)) { [System.IO.Directory]::Delete($dir, $true) } } catch { }
+  if ($OS -eq 'Linux' -or ((Inside $PSScriptRoot $dir) -and -not $own)) { return }
+  if ($OS -eq 'Mac') {
+    try { if ([System.IO.Directory]::Exists($dir)) { [System.IO.Directory]::Delete($dir, $true) } } catch { }
+    return
+  }
+  if (-not (Copy-Marked)) { return }
+  $mark = Join $dir $CopyMark
+  for ($try = 0; $try -lt 4; $try++) {   # (the part that stays has only just ended, and may still be on its way out)
+    $script:CopyLeft = ''
+    try {
+      # a folder that only leads to another one (a link) is nobody's copy
+      if ([int][System.IO.File]::GetAttributes($dir) -band [int][System.IO.FileAttributes]::ReparsePoint) { $script:CopyLeft = 'it is a link to another folder'; return }
+      foreach ($n in @('upload.ps1', $LauncherName, 'Automatic sending on or off.cmd', 'README.txt', 'LICENSE', $NumbersName)) {
+        $f = Join $dir $n
+        if ([System.IO.File]::Exists($f)) { [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Normal); [System.IO.File]::Delete($f) }
+      }
+      # the file that says "this is a copy" goes last: while anything of the copy is left, it is known as one
+      if ([System.IO.File]::Exists($mark)) { [System.IO.File]::SetAttributes($mark, [System.IO.FileAttributes]::Normal); [System.IO.File]::Delete($mark) }
+      if (@([System.IO.Directory]::GetFileSystemEntries($dir)).Count -gt 0) { $script:CopyLeft = 'other'; return }
+      [System.IO.Directory]::Delete($dir)
+    } catch { $script:CopyLeft = $_.Exception.Message }
+    if (-not [System.IO.Directory]::Exists($dir)) { $script:CopyLeft = ''; return }
+    Start-Sleep -Milliseconds 400
+  }
+  if ($script:CopyLeft -eq '') { $script:CopyLeft = 'Windows did not say why' }
+  # Not all of it went. The folder stays known as this program's copy, so that the next no takes the rest.
+  try { if (-not [System.IO.File]::Exists($mark)) { Mark-Copy $dir } } catch { }
+}
+
+# Windows: is the folder beside the notes a copy this program made? Copy-Program puts the file $CopyMark into it,
+# after the player's yes to keeping a copy there. (Version 1.2.1 and older left no such file. A copy of theirs
+# cannot be told from a folder the player put there, so it is never taken away: see End-Copy.)
+function Copy-Marked {
+  try { return [System.IO.File]::Exists((Join (Local-Dir) $CopyMark)) } catch { return $false }
+}
+
+function Mark-Copy([string]$dir) {
+  $text = "This folder is a copy of the uploader of Jartin's Leveling Guide. The uploader made it itself, with your yes,`r`n" +
+    "because the folder you unpacked lies on the network: automatic sending starts from this copy.`r`n" +
+    "`"Automatic sending on or off`" in the folder you unpacked, with a no, deletes this copy again.`r`n"
+  [System.IO.File]::WriteAllText((Join $dir $CopyMark), $text, $Utf8)
+}
+
+# Windows: is a run of this program going right now? (Every run but the part that stays holds "<state file>.lock".)
+function Run-Going {
+  $lock = $statePath + '.lock'
+  if (-not [System.IO.File]::Exists($lock)) { return $false }
+  try {
+    (New-Object System.IO.FileStream($lock, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)).Close()
+    return $false
+  } catch { return [System.IO.File]::Exists($lock) }   # it cannot be opened and is there: a run holds it
+}
+
+# Windows, after a no to automatic sending: the copy on this PC goes too. $script:CopySaid keeps what became of
+# it, for Tell-Copy. $ended: the part that stays has ended.
+function End-Copy([bool]$ended) {
+  $script:CopySaid = ''
+  $dir = Local-Dir
+  if (-not [System.IO.Directory]::Exists($dir)) { return }
+  if (-not (Copy-Marked)) {
+    # Not known as this program's own: an older version made it, or the player put it there. It stays, and the
+    # window says so (unless this very window runs from it: then the player knows that folder).
+    if ((Version-In $dir) -and -not (Inside $PSScriptRoot $dir)) { $script:CopySaid = 'older' }
+    return
+  }
+  if (Inside $PSScriptRoot $dir) { $script:CopySaid = 'own'; return }
+  if (-not $ended) {   # the part that stays is still busy: it does it at its own end, or this run at its end (Finish)
+    $script:CopySaid = 'later'
+    $script:CopyLater = $true
+    return
+  }
+  Remove-Copy $false
+  $script:CopySaid = 'gone'
+  if ($script:CopyLeft -ne '') { $script:CopySaid = $script:CopyLeft }
+}
+
+# Windows: what became of the copy on this PC when automatic sending was switched off, in the window's words.
+function Tell-Copy {
+  $said = $script:CopySaid
+  $script:CopySaid = ''
+  if ($said -eq '') { return }
+  if ($said -eq 'gone') { Say 'The copy of this program on this PC was deleted too:' }
+  elseif ($said -eq 'other') {
+    Say 'The copy of this program on this PC was deleted too. Its folder stays, because something lies in it that this'
+    Say 'program did not put there:'
+  }
+  elseif ($said -eq 'later') { Say 'The copy of this program on this PC is deleted when that part has ended:' }
+  elseif ($said -eq 'own') {
+    Say 'This window was started in the copy of this program on this PC, and a window cannot delete the folder it runs'
+    Say 'from. Delete that folder yourself when this window is closed, or answer no once more in the folder you unpacked:'
+  }
+  elseif ($said -eq 'older') {
+    Say 'Beside this program''s notes lies a folder with a copy of this program that this version did not put there: an'
+    Say 'older version did, or you. It stays. Delete it yourself if you like:'
+  }
+  else {
+    Say ('The copy of this program on this PC could not be deleted (' + $said + ').')
+    Say 'Delete that folder yourself, or answer no once more:'
+  }
+  Say ('  ' + (Local-Dir))
 }
 
 # Is automatic sending switched off, as far as this program's notes can be read? (Notes that are gone say so too.)
@@ -1854,6 +1969,7 @@ function End-AutoStart($state) {
   $state['auto'] = '0'
   Write-State $statePath $state
   $ended = [bool](Stop-Watch)
+  if ($OS -eq 'Windows') { End-Copy $ended }   # the copy on this PC goes too
   if ($OS -ne 'Windows') {
     Set-AutoStart $false $state | Out-Null
     Write-State $statePath $state
@@ -1904,7 +2020,7 @@ function Ask-AutoStart($state) {
       Say 'Before it can send by itself, the one question this program asks before it sends anything:'
       Tell-Sending (Form-Host)
       if (-not (Ask 'Send it, whenever the guide has something new?')) {
-        if ($state['auto'] -eq '1' -or (Read-Watch)) { End-AutoStart $state | Out-Null }   # what was set up without that yes goes
+        if ($state['auto'] -eq '1' -or (Read-Watch)) { End-AutoStart $state | Out-Null; Tell-Copy }   # what was set up without that yes goes
         $state.Remove('auto')
         Write-State $statePath $state
         Say 'Automatic sending stays off: nothing is sent without your yes to that. "Send my data" asks again when it'
@@ -1943,6 +2059,7 @@ function Ask-AutoStart($state) {
   } else {
     if (End-AutoStart $state) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
     else { Say 'Automatic sending is off. The part in the background is still busy and ends as soon as it is done.' }
+    Tell-Copy
   }
 }
 
@@ -2237,6 +2354,15 @@ function Run-Watch {
     } catch { $troubles++; if ($troubles -ge 20) { break } }
     if (Wait-Bell $bell ([Math]::Max(1, $pause))) { break }
   }
+  if ($OS -eq 'Windows' -and -not $again) {
+    # Switched off with a no (the notes say so; notes that are gone say nothing), and no run of this program is
+    # going: then no window is there to take away the copy on this PC, which automatic sending ran from. (This one
+    # was still busy when the no came, and the window said that the copy is deleted when it has ended.) So it
+    # goes now. While a run is going, that run does it (see End-Copy and Finish), or has said why it cannot.
+    # This comes before the file of this part is let go: a window that waits for this one's end waits for that
+    # file, and holds its run until then. So a copy that such a window stands in is never taken from under it.
+    try { if ((Read-State $statePath)['auto'] -eq '0' -and -not (Run-Going)) { Remove-Copy $true } } catch { }
+  }
   $file.Close()
   try { [System.IO.File]::Delete((Watch-Path)) } catch { }
   if ($OS -eq 'Windows') {
@@ -2305,17 +2431,22 @@ function Copy-Why([string]$dir) {
 }
 
 # The copy itself: the program, its start file and its two texts. On Windows the file that switches automatic
-# sending on and off as well. On a Mac also PowerShell, when the start file fetched it into this folder: the
-# copy cannot use one that lies where the Mac keeps it out.
+# sending on and off as well, and the small file that says that the folder is this program's copy ($CopyMark).
+# On a Mac also PowerShell, when the start file fetched it into this folder: the copy cannot use one that lies
+# where the Mac keeps it out.
 function Copy-Program([string]$dir) {
   [System.IO.Directory]::CreateDirectory($dir) | Out-Null
+  # Windows: from the player's yes on, the folder is known as this program's own copy (see Remove-Copy). First of
+  # all, so that a copy that was not made whole is known as one too.
+  if ($OS -eq 'Windows') { Mark-Copy $dir }
   $names = @('upload.ps1', $LauncherName, 'README.txt', 'LICENSE')
   if ($OS -eq 'Windows') { $names += 'Automatic sending on or off.cmd' }
   foreach ($n in $names) {
     if ([System.IO.File]::Exists((Join $PSScriptRoot $n))) { [System.IO.File]::Copy((Join $PSScriptRoot $n), (Join $dir $n), $true) }
   }
+  if ($OS -eq 'Windows') { return }
   $ps = Base-PowerShell $dir
-  if ($OS -eq 'Windows' -or -not (Inside $ps $dir) -or [System.IO.File]::Exists($ps)) { return }
+  if (-not (Inside $ps $dir) -or [System.IO.File]::Exists($ps)) { return }
   $top = (Own-PowerShell).Substring($PSScriptRoot.Length).TrimStart('/', '\').Split([char[]]'/\')[0]   # "powershell-7.7.1"
   Say 'PowerShell 7 lies in this folder, so it is copied too (about 200 MB). That takes a moment.'
   Drop-File (Join $dir $top)
@@ -2342,7 +2473,7 @@ function Choose-Home($state) {
   }
   Say ('  ' + $dir)
   if ($there) { Say ('where version ' + $there + ' is now.') }
-  if ($why -ne 'network') { Say '"Automatic sending on or off" takes the copy away again.' }
+  Say '"Automatic sending on or off" takes the copy away again.'
   if (-not (Ask 'Keep a copy there and let automatic sending use it?' 'y')) {
     if ($why -eq 'network') {   # (a Mac is asked again the next time: without the copy there is no automatic sending there)
       if (-not $script:NoAnswer) { $state['localcopy'] = '0' }
