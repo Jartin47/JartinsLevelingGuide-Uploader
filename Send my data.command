@@ -198,6 +198,10 @@ if [ -z "$ps" ]; then
   fi
 fi
 
+# upload.ps1 is told which PowerShell this is, by the name it was found under: what it sets up for automatic
+# sending then starts the same one.
+JLG_PWSH=$ps
+export JLG_PWSH
 "$ps" -NoProfile -File "$here/upload.ps1" "$@"
 status=$?
 case "$status" in

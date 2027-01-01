@@ -13,9 +13,11 @@
 # No names, and never a line of the log. What exactly: see "the combat log: numbers only" below, and the file
 # "combat-numbers-last-sent.txt" that is written beside this script after each send.
 #
-# On Windows, with another yes, it stays running in the background from sign-in on, watches the guide's saved file
-# and sends when the game has written it (at each logout and /reload): see "the part that stays running" below.
-# On a Mac and on Linux that part comes with a later version; there this script only sends when you start it.
+# With another yes it stays running in the background from sign-in on, watches the guide's saved file and sends
+# when the game has written it (at each logout and /reload): see "the part that stays running" below. What starts
+# it at sign-in is the player's own and needs no administrator: on Windows a shortcut in the Startup folder, on a
+# Mac one file in Library/LaunchAgents of the player's own folder, on Linux one systemd user service. "Automatic
+# sending on or off" in this folder ends it and takes that away again.
 #
 # What this script does: it finds the game folder, looks in the guide's saved file for those codes and for
 # nothing else, sends them, and remembers what it sent so the same data is not sent twice. It changes no game
@@ -38,7 +40,7 @@ param(
   [string]$Wow = '',        # the game folder; when given, it is the only place looked in
   [string]$Endpoint = '',   # for the tests: another address to post to
   [string]$Field = '',      # for the tests: the form field's name
-  [string]$State = '',      # for the tests: another place for the "what was sent" file
+  [string]$State = '',      # the "what was sent" file: on a Mac and on Linux the part that stays is told it; the tests name another
   [string]$StartupDir = '', # for the tests: another folder for the Startup shortcut
   [string]$Answer = '',     # for the tests: the answers to the questions, a letter each (y or n)
   [string]$Look = '',       # for the tests: a folder that plays this PC; nothing outside it is looked at
@@ -48,7 +50,7 @@ param(
   [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.3.0'
+$Version = '1.4.0'
 
 # ---------------------------------------------------------------- which system this is
 # The one place that tells the systems apart. Windows PowerShell 5.1 runs on Windows only and has no $IsMacOS or
@@ -64,10 +66,9 @@ if ($PSVersionTable.PSEdition -eq 'Core' -and -not (Get-Variable -Name 'IsWindow
 $OS = $Real
 if ($Look -ne '' -and ($System -ceq 'Mac' -or $System -ceq 'Linux')) { $OS = $System }
 $OnWindows = ($Real -eq 'Windows')
-$CanAuto = ($OS -eq 'Windows')   # sending by itself: on a Mac and on Linux it comes with a later version
 $ThisPC = @{ Windows = 'this PC'; Mac = 'this Mac'; Linux = 'this computer' }[$OS]
-$AutoLater = 'Sending by itself is not there yet on ' + @{ Windows = 'Windows'; Mac = 'a Mac'; Linux = 'Linux' }[$OS] + ': it comes with a later version of this program.'
 $Says = @{ Windows = 'Windows says: '; Mac = 'The Mac says: '; Linux = 'The system says: ' }[$OS]
+$SignIn = @{ Windows = 'sign-in to Windows'; Mac = 'sign-in to this Mac'; Linux = 'sign-in' }[$OS]
 
 # Where the codes go: the "formResponse" address of the author's form, and the name of the field that takes
 # the code (the form's one question). Players can open the same form at forms.gle/oQCDgwnpdmfdC45J9 and paste
@@ -85,7 +86,18 @@ $RetryEvery = 120         #   ... after a send that failed (then twice that, and
 if ($Pace -match '^\d+,\d+,\d+,\d+,\d+$') { $LookEvery, $StepEvery, $StillFor, $AutoEvery, $RetryEvery = [int[]]$Pace.Split(',') }
 $KeepRuns = 10            # how many runs are remembered, a line each
 $ShortcutName = 'Jartins Leveling Guide - send my data.lnk'
-$LauncherName = 'Send my data.cmd'
+$LauncherName = @{ Windows = 'Send my data.cmd'; Mac = 'Send my data.command'; Linux = 'Send my data.sh' }[$OS]
+# What starts the part that stays at sign-in on a Mac and on Linux: the name launchd knows it by on a Mac (its file
+# in Library/LaunchAgents is named so too), and the name of the systemd user service on Linux.
+$AgentName = 'com.github.jartin47.jartinslevelingguide-uploader'
+$UnitName = 'jartinslevelingguide-uploader.service'
+# What those two run: one line for /bin/sh. It starts PowerShell with this script and -Watch, in the shell's own
+# place. When the script is gone (the folder was deleted without switching automatic sending off), it takes away
+# the file that started it instead: so what was set up ends by itself. (When only PowerShell is gone, nothing is
+# started and nothing is taken away: the next run by hand sets it right.) Its words, in this order: the script,
+# PowerShell, the file that starts it, on Linux the link that switches that file on (on a Mac the file once more),
+# and then what the part that stays is told.
+$EntryLine = 'f=$1; p=$2; a=$3; b=$4; shift 4; if [ -f "$f" ]; then POWERSHELL_TELEMETRY_OPTOUT=1; POWERSHELL_UPDATECHECK=Off; export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK; exec "$p" -NoProfile -File "$f" -Watch "$@"; fi; rm -f "$a" "$b"'
 $NumbersName = 'combat-numbers-last-sent.txt'
 $NoLog = 'No combat log was found for the numbers. To make one, type /combatlog in the game (from version 2.27.3 the guide has an option for it).'
 $ShellName = 'Windows PowerShell'
@@ -100,6 +112,10 @@ $script:WhyKept = ''      # the same without details, for the list of runs
 $script:Games = @()       # the game folders found: a table each, with "path" and "how"
 $script:Lock = $null
 $script:Base = $PSScriptRoot   # the folder automatic sending starts from
+$script:Uid = $null       # a Mac: the number launchd knows this user by, once it was asked for
+$script:Missing = $null   # why automatic sending cannot be set up on this system, once it was looked at
+$script:Said = ''         # what the system's tool that was run last wrote
+$script:CopyWhy = ''      # why the part that stays was ended in this run, when this run ended it
 $script:Kept = $true      # whether the state file could be written
 $script:NoAnswer = $false # whether the last question got no answer at all
 if ($Watch -or $Watched) { $Auto = $true }
@@ -489,6 +505,18 @@ function All-Saves {
   $out = @()
   foreach ($g in $script:Games) { $out += @(Saves-In $g.path) }
   return $out
+}
+
+# A Mac and Linux: the folder the guide's saved file was found in is kept in this program's notes, as a folder that
+# was typed is. The part that stays is started by the system, without the settings of the window this was started
+# in (WINEPREFIX, for one), and on a Mac perhaps from a copy that does not lie near the game: so it could not
+# find the game by itself in every place a run by hand finds it.
+function Keep-Folder($state) {
+  if ($OS -eq 'Windows' -or $Auto -or $Wow -ne '' -or $state['folder']) { return }
+  if ($script:Games.Count -eq 0) { Find-Games '' }
+  foreach ($g in $script:Games) {
+    if (@(Saves-In $g.path).Count -gt 0) { $state['folder'] = $g.path; return }
+  }
 }
 
 # A folder as it arrives in a terminal window on a Mac or on Linux when it is dragged there or pasted: in quotes,
@@ -1254,11 +1282,10 @@ function Tell-Numbers {
   Say ('sent in "' + $NumbersName + '".')
 }
 
-# Asks once. Enter alone is a no. "Automatic sending on or off" asks again (on a Mac and on Linux: -Setup).
+# Asks once. Enter alone is a no. "Automatic sending on or off" asks again.
 function Ask-Numbers($state) {
   Tell-Numbers
   $again = '"Automatic sending on or off"'
-  if ($OS -ne 'Windows') { $again = 'Starting this program with -Setup behind its name (README.txt says how)' }
   if (Ask 'Send numbers from your combat log too?' 'n') {
     $state['combat'] = '1'
     Say ('Yes: numbers from your combat log are sent too. ' + $again + ' stops that again.')
@@ -1359,15 +1386,20 @@ function Send-Code([string]$url, [string]$field, [string]$code) {
 }
 
 # ---------------------------------------------------------------- automatic sending
-# Why the Startup shortcut should not lead to this folder, or '' when it may.
+# Why automatic sending should not start from this folder, or '' when it may.
 function Bad-Place {
-  $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-  if (($script:Base + '\').StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) {
-    return 'this folder is a temporary one that Windows empties'
+  $sep = [string][System.IO.Path]::DirectorySeparatorChar
+  $here = $script:Base + $sep
+  $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd($sep) + $sep
+  $same = [System.StringComparison]::OrdinalIgnoreCase
+  if ($Real -eq 'Linux') { $same = [System.StringComparison]::Ordinal }
+  if ($here.StartsWith($temp, $same)) {
+    return 'this folder is a temporary one that ' + @{ Windows = 'Windows'; Mac = 'the Mac'; Linux = 'the system' }[$OS] + ' empties'
   }
-  if (($script:Base + '\') -match '\\Interface\\AddOns\\JartinsLevelingGuide\\') {
+  if ($here -match '[\\/]Interface[\\/]AddOns[\\/]JartinsLevelingGuide[\\/]') {
     return 'this folder is inside the addon''s own folder, which is replaced when the addon is updated'
   }
+  if ((Copy-Why $script:Base) -eq 'kept out') { return 'the Mac keeps programs that run in the background out of this folder' }
   return ''
 }
 
@@ -1377,7 +1409,9 @@ function Shortcut-Path {
   return (Join $dir $ShortcutName)
 }
 
-function Set-AutoStart([bool]$on) {
+# Makes, or takes away, what starts the part that stays at sign-in. True when that is done; else $script:Why says why not.
+function Set-AutoStart([bool]$on, $state = $null) {
+  if ($OS -ne 'Windows') { return (Set-Entry $on $state) }
   $lnk = Shortcut-Path
   try {
     if (-not $on) {
@@ -1401,8 +1435,321 @@ function Set-AutoStart([bool]$on) {
   }
 }
 
+# ---------------------------------------------------------------- automatic sending on a Mac and on Linux: what starts it
+# The system's own tools: launchctl on a Mac, systemctl on Linux, "id" and "cp". They are the only programs of the
+# system this script runs, and only for automatic sending. None is ever run as an administrator. (In a test they
+# are stand-ins in the "tools" folder of the made-up PC; where a test puts none there, the system has none.)
+function Tool([string]$name) {
+  if ($Look -ne '') {
+    $t = Join (Join $Look 'tools') $name
+    if ($OnWindows) { $t += '.cmd' }
+    if ([System.IO.File]::Exists($t)) { return $t }
+    return ''
+  }
+  foreach ($d in '/bin', '/usr/bin', '/usr/sbin', '/sbin') { if ([System.IO.File]::Exists($d + '/' + $name)) { return ($d + '/' + $name) } }
+  try { return [string](@(Get-Command -Name $name -CommandType Application -ErrorAction Stop)[0].Source) } catch { return '' }
+}
+
+# A program and the words it is started with, for either PowerShell: PowerShell 7 hands the words over one by one,
+# Windows PowerShell knows only one line of them.
+function Start-Info([string]$file, [string[]]$words) {
+  $start = New-Object System.Diagnostics.ProcessStartInfo($file)
+  if ($PSVersionTable.PSEdition -eq 'Core') { foreach ($w in $words) { $start.ArgumentList.Add([string]$w) } }
+  else { $start.Arguments = (@($words | ForEach-Object { Quoted $_ }) -join ' ') }
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  return $start
+}
+
+# Runs one of the system's tools and waits for it. Gives its exit status (127 when it is not there), and
+# $script:Said is what it wrote.
+function Run-Tool([string]$name, [string[]]$words, [int]$seconds = 60) {
+  $script:Said = ''
+  $t = Tool $name
+  if ($t -eq '') { $script:Said = 'there is no ' + $name + ' here'; return 127 }
+  try {
+    $start = Start-Info $t $words
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $run = [System.Diagnostics.Process]::Start($start)
+    $out = $run.StandardOutput.ReadToEndAsync()
+    $err = $run.StandardError.ReadToEndAsync()
+    if (-not $run.WaitForExit(1000 * $seconds)) {
+      try { $run.Kill() } catch { }
+      $script:Said = 'it gave no answer'
+      return 124
+    }
+    $text = ''
+    if ($out.Wait(5000)) { $text += $out.Result }
+    if ($err.Wait(5000)) { $text += ' ' + $err.Result }
+    $script:Said = ($text -replace '\s+', ' ').Trim()
+    $code = $run.ExitCode
+    $run.Dispose()
+    return $code
+  } catch {
+    $script:Said = $_.Exception.Message
+    return 127
+  }
+}
+
+function User-Number {   # a Mac: the number launchd knows this user by ('' when it cannot be told)
+  if ($null -eq $script:Uid) {
+    $script:Uid = ''
+    if ((Run-Tool 'id' @('-u')) -eq 0 -and $script:Said -match '^\d+$') { $script:Uid = $script:Said }
+  }
+  return $script:Uid
+}
+
+# The one file that tells the system to start the part that stays at sign-in.
+#   A Mac:  Library/LaunchAgents/<$AgentName>.plist in the player's own folder: a "launch agent" of this user alone.
+#   Linux:  .config/systemd/user/<$UnitName> in the player's home folder (or where XDG_CONFIG_HOME says): a systemd
+#           user service. It is switched on by a link in "default.target.wants" beside it, which systemctl makes.
+# Neither needs an administrator, and neither lies outside the player's own folder.
+function Entry-Path {
+  if ($OS -eq 'Mac') { return [System.IO.Path]::GetFullPath((Join $HomeDir ('Library/LaunchAgents/' + $AgentName + '.plist'))) }
+  $config = Own-Env 'XDG_CONFIG_HOME'
+  if ($config -eq '') { $config = Join $HomeDir '.config' }
+  return [System.IO.Path]::GetFullPath((Join $config ('systemd/user/' + $UnitName)))
+}
+
+function Entry-Link { return (Join (Join ([System.IO.Path]::GetDirectoryName((Entry-Path))) 'default.target.wants') $UnitName) }   # Linux
+
+# What a test gives its runs goes on to whatever they start.
+function Test-Words {
+  $w = @()
+  if ($testing) {
+    if ($Endpoint -ne '') { $w += @('-Endpoint', $Endpoint, '-Field', $Field) }
+    if ($Look -ne '') { $w += @('-Look', $Look) }
+    if ($System -ne '') { $w += @('-System', $System) }
+    $w += @('-Wait', [string]$Wait)
+    if ($Pace -ne '') { $w += @('-Pace', $Pace) }
+  }
+  return $w
+}
+
+# The PowerShell the file names: the one that runs this. When that one lies in this program's own folder (the start
+# file fetched it there) and automatic sending starts from a copy, it is the copy's.
+function Base-PowerShell([string]$dir) {
+  $ps = Own-PowerShell
+  if (-not (Same-Path $dir $PSScriptRoot) -and $ps.Length -gt $PSScriptRoot.Length -and (Inside $ps $PSScriptRoot)) {
+    return (Join $dir $ps.Substring($PSScriptRoot.Length).TrimStart('/', '\'))
+  }
+  return $ps
+}
+
+# The words behind $EntryLine for the program in the folder $dir (see there). The part that stays is told where this
+# program's notes are: the system starts it without this window's settings, and it has to find the same ones.
+function Entry-Words([string]$dir) {
+  $second = Entry-Path
+  if ($OS -eq 'Linux') { $second = Entry-Link }
+  return (@((Join $dir 'upload.ps1'), (Base-PowerShell $dir), (Entry-Path), $second, '-State', $statePath) + @(Test-Words))
+}
+
+# Why the file cannot name these words, or '' when it can. It is text, and a few letters would end a line or a word
+# in it. (A made-up PC on Windows names its folders with \, so there that letter is let through.)
+function Entry-Bad($words) {
+  $odd = '["\\%$]'
+  if ($OnWindows) { $odd = '["%$]' }
+  foreach ($w in $words) {
+    if ($w -match '[\x00-\x1f\x7f]') { return 'the name of a folder has a letter in it that cannot be written down' }
+    if ($OS -eq 'Linux' -and $w -match $odd) { return 'the name of a folder has one of the letters " \ % $ in it, which a systemd user service cannot name' }
+  }
+  return ''
+}
+
+# The file's text for the program in the folder $dir.
+function Entry-Text([string]$dir) {
+  $words = @('/bin/sh', '-c', $EntryLine, 'sh') + @(Entry-Words $dir)
+  if ($OS -eq 'Mac') {
+    $L = @('<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<!-- Jartin''s Leveling Guide, the uploader: starts its automatic sending at sign-in. "Automatic sending on or off" in the uploader''s folder takes this file away. -->',
+      '<plist version="1.0">', '<dict>', '  <key>Label</key>', ('  <string>' + $AgentName + '</string>'), '  <key>ProgramArguments</key>', '  <array>')
+    foreach ($w in $words) { $L += ('    <string>' + ([string]$w).Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;') + '</string>') }
+    $L += @('  </array>', '  <key>RunAtLoad</key>', '  <true/>', '  <key>ProcessType</key>', '  <string>Background</string>', '</dict>', '</plist>')
+    return ($L -join "`n") + "`n"
+  }
+  $line = @()
+  foreach ($w in $words) {
+    if ($w -ceq $EntryLine) { $line += ("'" + $w.Replace('$', '$$') + "'") }   # systemd reads $$ as one $
+    elseif ($w -match '^[A-Za-z0-9_./-]+$') { $line += $w }
+    else { $line += ('"' + $w + '"') }
+  }
+  $L = @('# Jartin''s Leveling Guide, the uploader: starts its automatic sending at sign-in.',
+    '# "Automatic sending on or off" in the uploader''s folder takes this file away.',
+    '[Unit]', 'Description=Jartin''s Leveling Guide: sends the guide''s data after you play', '',
+    '[Service]', ('ExecStart=' + ($line -join ' ')), '', '[Install]', 'WantedBy=default.target')
+  return ($L -join "`n") + "`n"
+}
+
+# Makes a folder. Gives the folders that were not there before, the deepest first, with | between them: what is
+# made for automatic sending is taken away with it.
+function Make-Dirs([string]$dir) {
+  $made = @()
+  $d = $dir
+  while ($d -and -not [System.IO.Directory]::Exists($d)) { $made += $d; $d = [System.IO.Path]::GetDirectoryName($d) }
+  [System.IO.Directory]::CreateDirectory($dir) | Out-Null
+  return ($made -join '|')
+}
+
+function Drop-File([string]$path) { try { [System.IO.File]::Delete($path) } catch { } }
+function Drop-Dir([string]$path) { try { [System.IO.Directory]::Delete($path) } catch { } }   # only a folder with nothing in it goes
+
+# The player may write the file, everybody may read it. (launchd takes no file that others may write.)
+function Own-Mode([string]$file) {
+  if ($OnWindows) { return }
+  try { [System.IO.File]::SetUnixFileMode($file, [System.IO.UnixFileMode]'UserRead, UserWrite, GroupRead, OtherRead') }   # PowerShell 7.3 and later
+  catch { try { & chmod 644 $file 2>$null } catch { } }
+}
+
+# Can a file in the folder with the notes be held so that no second program gets it? That is how there is never more
+# than one part that stays. On a Mac and on Linux such a hold is an agreement between programs, and a disk on the
+# network may not keep it.
+function Holds-Alone {
+  $probe = $statePath + '.probe'
+  $a = $null
+  $b = $null
+  try {
+    $a = New-Object System.IO.FileStream($probe, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try { $b = New-Object System.IO.FileStream($probe, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) } catch { return $true }
+    return $false
+  } catch { return $false }
+  finally {
+    if ($b) { $b.Close() }
+    if ($a) { $a.Close() }
+    Drop-File $probe
+  }
+}
+
+# Why automatic sending cannot be set up on this system at all, or '' when it can. (Never on Windows.)
+function Auto-Missing {
+  if ($OS -eq 'Windows') { return '' }
+  if ($null -ne $script:Missing) { return $script:Missing }
+  $script:Missing = ''
+  if ($OS -eq 'Mac') {
+    if ((Tool 'launchctl') -eq '' -or (User-Number) -eq '') { $script:Missing = 'this Mac has no launchctl, the program that starts things at sign-in' }
+  } elseif ((Run-Tool 'systemctl' @('--user', 'show-environment')) -ne 0) {
+    $script:Missing = 'this system has no systemd for your own programs (systemctl --user), which is what would start it at sign-in'
+  }
+  if ($script:Missing -eq '' -and -not (Holds-Alone)) {
+    $script:Missing = 'the folder with this program''s notes is on a disk where a file cannot be held for one program alone (a network disk, most likely)'
+  }
+  return $script:Missing
+}
+
+# Makes the file (and on Linux has systemctl switch it on), or takes it away.
+function Set-Entry([bool]$on, $state) {
+  if ($null -eq $state) { $state = @{} }
+  if (-not $on) { Remove-Entry $state; return $true }
+  $script:Why = Auto-Missing
+  if ($script:Why -ne '') { return $false }
+  $bad = Bad-Place
+  if ($bad -ne '') {
+    $script:Why = $bad + '. Move it somewhere else, ' + @{ Mac = 'into your own folder for example (not into Desktop, Documents or Downloads)'; Linux = 'into your home folder for example' }[$OS]
+    return $false
+  }
+  $bad = Entry-Bad (Entry-Words $script:Base)
+  if ($bad -ne '') { $script:Why = $bad + '. Move this program''s folder, or give it a plainer name'; return $false }
+  try {
+    $path = Entry-Path
+    $made = Make-Dirs ([System.IO.Path]::GetDirectoryName($path))
+    $all = @(($made + '|' + [string]$state['autodirs']).Split('|') | Where-Object { $_ } | Select-Object -Unique)
+    if ($all.Count -gt 0) { $state['autodirs'] = $all -join '|' }
+    [System.IO.File]::WriteAllText($path, (Entry-Text $script:Base), $Utf8)
+    Own-Mode $path
+  } catch { $script:Why = $Says + $_.Exception.Message; return $false }
+  if ($OS -eq 'Linux') {
+    if ((Run-Tool 'systemctl' @('--user', 'daemon-reload')) -ne 0 -or (Run-Tool 'systemctl' @('--user', 'enable', $UnitName)) -ne 0) {
+      $script:Why = $Says + $script:Said
+      Remove-Entry $state
+      return $false
+    }
+  }
+  return $true
+}
+
+# Takes away what Set-Entry made: the file, on Linux the link that switches it on, and the folders that were made
+# for them, when nothing else is in them.
+function Remove-Entry($state) {
+  $path = Entry-Path
+  if ($OS -eq 'Linux') {
+    $link = Entry-Link
+    $was = [System.IO.File]::Exists($path) -or [System.IO.File]::Exists($link)
+    if ($was) { Run-Tool 'systemctl' @('--user', 'disable', $UnitName) | Out-Null }
+    Drop-File $link
+    Drop-Dir ([System.IO.Path]::GetDirectoryName($link))   # (systemctl made it for the link; it goes only when nothing else is in it)
+    Drop-File $path
+    if ($was) { Run-Tool 'systemctl' @('--user', 'daemon-reload') | Out-Null }
+  } else { Drop-File $path }
+  foreach ($d in (@(([string]$state['autodirs']).Split('|') | Where-Object { $_ }) | Sort-Object -Property Length -Descending)) { Drop-Dir $d }
+  $state.Remove('autodirs')
+}
+
+# The system starts the part that stays, in the same way as it does at sign-in: so what runs after a yes is what
+# will run after the next sign-in. Gives the tool's exit status.
+function System-Start {
+  if ($OS -eq 'Linux') { return (Run-Tool 'systemctl' @('--user', 'restart', $UnitName)) }
+  $domain = 'gui/' + (User-Number)
+  Run-Tool 'launchctl' @('bootout', ($domain + '/' + $AgentName)) | Out-Null   # what launchd still knows of an earlier one; an error when it knows none
+  for ($try = 0; ; $try++) {
+    $code = Run-Tool 'launchctl' @('bootstrap', $domain, (Entry-Path))
+    if ($code -eq 0 -or $try -ge 4) { return $code }
+    Start-Sleep -Milliseconds 1000   # (launchd may still be busy with the one that was ended)
+  }
+}
+
+# Another version of this program lies in this one's place: the system starts the part that stays anew. That ends
+# the one that asks for it, so it is the last thing that one does.
+function System-Restart {
+  if ($OS -eq 'Linux') { Run-Tool 'systemctl' @('--user', 'restart', '--no-block', $UnitName) | Out-Null }
+  else { Run-Tool 'launchctl' @('kickstart', '-k', ('gui/' + (User-Number) + '/' + $AgentName)) | Out-Null }
+}
+
+function Forget-Job {   # a Mac: launchd forgets what it was told to start
+  Run-Tool 'launchctl' @('bootout', ('gui/' + (User-Number) + '/' + $AgentName)) | Out-Null
+}
+
+# A Mac: the copy in the Library goes with automatic sending. The folder this runs from goes only when the part
+# that stays asks for it, at its own end.
+function Remove-Copy([bool]$own) {
+  $dir = Local-Dir
+  if ($OS -ne 'Mac' -or ((Inside $PSScriptRoot $dir) -and -not $own)) { return }
+  try { if ([System.IO.Directory]::Exists($dir)) { [System.IO.Directory]::Delete($dir, $true) } } catch { }
+}
+
+# Is automatic sending switched off, as far as this program's notes can be read? (Notes that are gone say so too.)
+function Switched-Off {
+  if (-not [System.IO.File]::Exists($statePath)) { return $true }
+  try { [void](Read-Shared $statePath) } catch { return $false }
+  return ((Read-State $statePath)['auto'] -ne '1')
+}
+
+# When automatic sending is on, the file has to be there, lead to this copy and to this PowerShell, and on Linux be
+# switched on.
+function Repair-Entry($state) {
+  $path = Entry-Path
+  $what = ''
+  if (-not [System.IO.File]::Exists($path)) { $what = 'was gone' }
+  else {
+    $has = ''
+    try { $has = [System.IO.File]::ReadAllText($path, $Utf8) } catch { }
+    if ($has -cne (Entry-Text $script:Base)) { $what = 'led to another copy of this program, or to another PowerShell' }
+    elseif ($OS -eq 'Linux' -and -not [System.IO.File]::Exists((Entry-Link))) { $what = 'was switched off' }
+  }
+  if ($what -eq '') { Tell-Idle $state; return }
+  $name = @{ Mac = 'its file in Library/LaunchAgents'; Linux = 'its systemd user service' }[$OS]
+  if (Set-AutoStart $true $state) {
+    Say ('Automatic sending is on, but ' + $name + ' ' + $what + '. Repaired: it starts ' + @('this copy', 'the copy in your Library')[[int](-not (Same-Path $script:Base $PSScriptRoot))] + ' now.')
+    $state['autoseen'] = $now
+  } else {
+    Say ('Automatic sending does not work: ' + $name + ' ' + $what + ', and no new one was made (' + $script:Why + ').')
+  }
+  Say ''
+}
+
 # Windows marks files that came from the internet and may ask before it starts them, at every sign-in too.
 function Tell-Mark {
+  if ($OS -ne 'Windows') { return }
   $mark = $null
   try { $mark = Get-Item -LiteralPath (Join $script:Base $LauncherName) -Stream Zone.Identifier -ErrorAction SilentlyContinue } catch { }
   if ($mark) {
@@ -1416,6 +1763,7 @@ function Tell-Mark {
 function Repair-AutoStart($state) {
   if ($Auto -or $state['auto'] -ne '1') { return }
   Choose-Home $state
+  if ($OS -ne 'Windows') { Repair-Entry $state; return }
   $lnk = Shortcut-Path
   $leads = ''
   if ([System.IO.File]::Exists($lnk)) {
@@ -1442,49 +1790,104 @@ function Tell-Idle($state) {
   $seen = 0
   if (-not [int]::TryParse([string]$state['autoseen'], [ref]$seen)) { $state['autoseen'] = $now; return }
   if ($now - $seen -lt 7 * 86400 -or (Read-Watch)) { return }
-  Say ('Automatic sending is on, but it has not run by itself since ' + (When $seen) + '. It runs when you sign in to')
-  Say 'Windows; waking the PC from sleep is not enough. If you did sign in since then: open Task Manager, Startup apps, and'
-  Say 'see that "Send my data" is not disabled there.'
-  Tell-Mark
+  if ($OS -eq 'Windows') {
+    Say ('Automatic sending is on, but it has not run by itself since ' + (When $seen) + '. It runs when you sign in to')
+    Say 'Windows; waking the PC from sleep is not enough. If you did sign in since then: open Task Manager, Startup apps, and'
+    Say 'see that "Send my data" is not disabled there.'
+    Tell-Mark
+  } elseif ($OS -eq 'Mac') {
+    Say ('Automatic sending is on, but it has not run by itself since ' + (When $seen) + '. It starts when you sign in to')
+    Say 'this Mac; waking it from sleep is not enough. If you did sign in since then: open System Settings, General, Login'
+    Say 'Items, and see that "sh" is allowed in the background there.'
+  } else {
+    Say ('Automatic sending is on, but it has not run by itself since ' + (When $seen) + '. It starts when you sign in;')
+    Say 'waking the computer from sleep is not enough. If you did sign in since then, this line in a terminal tells what'
+    Say ('the system has to say about it:  systemctl --user status ' + $UnitName)
+  }
   Say ''
 }
 
 function Ask-AutoStart($state) {
   Say ''
-  Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
-  Say 'Windows on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
-  Say ('sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "' + $ShellName + '".')
-  Say '"Automatic sending on or off" in this folder ends it at once.'
+  $miss = Auto-Missing
+  if ($miss -ne '') {   # (never on Windows) nothing is asked, and nothing is kept about it: it is looked at anew each time
+    Say ('Sending by itself after you play is not possible here: ' + $miss + '.')
+    Say 'Start this program after you have played.'
+    return
+  }
+  if ($OS -eq 'Windows') {
+    Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
+    Say 'Windows on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
+    Say ('sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "' + $ShellName + '".')
+    Say '"Automatic sending on or off" in this folder ends it at once.'
+  } elseif ($OS -eq 'Mac') {
+    Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
+    Say 'this Mac on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
+    Say 'sends what is new. It is started by one small file in Library/LaunchAgents in your own folder, and Activity'
+    Say 'Monitor lists it as "pwsh". The Mac may tell you that "sh" was added to what runs in the background: that is this.'
+    Say '"Automatic sending on or off" in this folder ends it at once and takes that file away again.'
+  } else {
+    Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in on:'
+    Say 'it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it sends what'
+    Say 'is new. It is started by a systemd user service: one small file in .config/systemd/user in your home folder. No'
+    Say 'administrator is needed for it, and the system lists it as "pwsh".'
+    Say '"Automatic sending on or off" in this folder ends it at once and takes that file away again.'
+  }
   if (Ask 'Send new data by itself after you play?') {
     Choose-Home $state
-    if (Set-AutoStart $true) {
+    if (Set-AutoStart $true $state) {
       $state['auto'] = '1'
       $state['autoseen'] = $now
       Write-State $statePath $state   # the one that stays looks for this
-      Say 'Automatic sending is on. Leave this folder where it is; if you move it, run "Send my data" once.'
+      if ($OS -eq 'Mac' -and -not (Same-Path $script:Base $PSScriptRoot)) {
+        Say 'Automatic sending is on. It runs from the copy in your Library, and goes on when this folder is moved or'
+        Say 'deleted: to end it, use "Automatic sending on or off".'
+      } else {
+        Say 'Automatic sending is on. Leave this folder where it is; if you move it, run "Send my data" once.'
+        if ($OS -ne 'Windows' -and (Inside (Base-PowerShell $script:Base) $script:Base)) {
+          Say 'PowerShell 7 lies in this folder too (the folder "powershell-..."), and automatic sending needs it there.'
+        }
+      }
       Tell-Mark
       if (-not $testing -or $Pace -ne '') {
         $w = Read-Watch
-        if ($w -and ($w['dir'] -ine $script:Base -or $w['version'] -ne [string](Version-In $script:Base))) { Stop-Watch | Out-Null; $w = $null }
+        if ($w -and (-not (Same-Path $w['dir'] $script:Base) -or $w['version'] -ne [string](Version-In $script:Base))) { Stop-Watch | Out-Null; $w = $null }
         if ($w -or (Start-Watch $script:Base)) { $state['watched'] = '1'; Say 'It is running now, in the background.' }
-        else { Say ('It could not be started now (' + $script:Why + '). It starts at your next sign-in to Windows.') }
+        else { Say ('It could not be started now (' + $script:Why + '). It starts at your next ' + $SignIn + '.') }
       }
     } else {
-      Say ('Automatic sending stays off: no Startup shortcut was made (' + $script:Why + ').')
+      if ($OS -eq 'Windows') { Say ('Automatic sending stays off: no Startup shortcut was made (' + $script:Why + ').') }
+      else { Say ('Automatic sending stays off: ' + $script:Why + '.') }
       $state.Remove('auto')
     }
   } else {
-    Set-AutoStart $false | Out-Null
+    # a Mac and Linux: what was set up goes as well, the file that starts it and on a Mac the copy in the Library
+    $had = ($OS -ne 'Windows') -and ($state['auto'] -eq '1' -or [System.IO.File]::Exists((Entry-Path)) -or (Read-Watch))
+    if ($OS -eq 'Windows') { Set-AutoStart $false | Out-Null }
     $state['auto'] = '0'
     Write-State $statePath $state
-    if (Stop-Watch) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
+    $ended = Stop-Watch
+    if ($OS -ne 'Windows') {
+      Set-AutoStart $false $state | Out-Null
+      Write-State $statePath $state
+      if ($ended) {   # (one that is still busy does all this itself, when it is done)
+        if ($OS -eq 'Mac') {
+          if ($had) { Forget-Job }
+          Remove-Copy $false
+        }
+        Drop-File (Watch-Hold)
+        Drop-File (Watch-End)   # (one that was told to end and was then ended by force has left it)
+      }
+    }
+    if ($ended) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
     else { Say 'Automatic sending is off. The part in the background is still busy and ends as soon as it is done.' }
   }
 }
 
 # ---------------------------------------------------------------- automatic sending: the part that stays running
 # One small process of this same script, started at sign-in by the Startup shortcut (through -Auto) and at once when
-# automatic sending is switched on. It watches one thing: the time and size of the guide's saved file, which the game
+# automatic sending is switched on. (On a Mac and on Linux the system itself starts it both times, as its file in
+# Library/LaunchAgents or its systemd user service says.) It watches one thing: the time and size of the guide's saved file, which the game
 # writes at every /reload and at logout. When that changed and has stood still for some seconds, it starts one
 # ordinary run (-Auto -Watched), which reads the file, sends what is new (with the yes for them, the combat numbers
 # too) and ends. So nothing heavy stays in memory. After a send it waits two minutes, so that several /reloads in a
@@ -1492,10 +1895,29 @@ function Ask-AutoStart($state) {
 # While it runs it holds "<state file>.watch" open, so there is never a second one, and that file says when it last
 # looked. It ends when automatic sending is switched off, when this program is gone, or was replaced by another
 # version (which it then starts).
+# Two things Windows gives it have no like on a Mac and on Linux, so there it has its own:
+#   - Holding a file open keeps no second program from opening it there, unless both ask for the file for
+#     themselves alone. So it holds a second, empty file that way, "<state file>.watch.one", and whoever wants to
+#     know whether one is running tries to get that file.
+#   - There is no bell two programs can share by a name. So "end now" is said with a file, "<state file>.watch.end",
+#     which it looks for every half second while it waits, and takes away when it ends.
 function Watch-Path { return ($statePath + '.watch') }
+function Watch-Hold { return ($statePath + '.watch.one') }
+function Watch-End { return ($statePath + '.watch.end') }
 
-function Watch-Bell {   # what "end now" is said with
+function Watch-Bell {   # Windows: what "end now" is said with
   return 'Local\JartinsLevelingGuide-' + (Short-Hash ([System.Text.Encoding]::UTF8.GetBytes($statePath.ToLowerInvariant())))
+}
+
+# Waits, and gives $true as soon as the part that stays is told to end.
+function Wait-Bell($bell, [int]$seconds) {
+  if ($bell) { return $bell.WaitOne(1000 * $seconds) }
+  $clock = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    if ([System.IO.File]::Exists((Watch-End))) { return $true }
+    if ($clock.Elapsed.TotalSeconds -ge $seconds) { return $false }
+    Start-Sleep -Milliseconds 500
+  }
 }
 
 # What the running one wrote about itself, or $null when none is running.
@@ -1504,8 +1926,13 @@ function Read-Watch {
   for ($try = 0; ; $try++) {
     if (-not [System.IO.File]::Exists($path)) { return $null }
     try {   # nobody holds it: left over from a PC that went off
-      (New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Close()
-      [System.IO.File]::Delete($path)
+      if ($OS -eq 'Windows') {
+        (New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Close()
+        [System.IO.File]::Delete($path)
+      } else {   # (there it is the file beside it that is held: see Watch-Hold. While this has it, no part that stays can begin.)
+        $probe = New-Object System.IO.FileStream((Watch-Hold), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try { [System.IO.File]::Delete($path) } finally { $probe.Close() }
+      }
       return $null
     } catch { }
     $w = @{}
@@ -1524,7 +1951,16 @@ function Read-Watch {
 
 function Quoted([string]$text) { return '"' + $text.TrimEnd('\') + '"' }
 
-# How this script is started again. (In a test the test's own arguments go along.)
+# The same word by word, as a Mac and Linux start it: there the run is told where this program's notes are, as the
+# part that stays was told. (PowerShell 7 knows -ExecutionPolicy and -WindowStyle on Windows only; they are here
+# for a made-up Mac or Linux on Windows.)
+function Own-Words([string]$dir, [string[]]$rest) {
+  $w = @('-NoProfile')
+  if ($OnWindows) { $w += @('-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden') }
+  return ($w + @('-File', (Join $dir 'upload.ps1')) + $rest + @('-State', $statePath) + @(Test-Words))
+}
+
+# How this script is started again on Windows. (In a test the test's own arguments go along.)
 function Own-Arguments([string]$dir, [string]$rest) {
   $a = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (Quoted (Join $dir 'upload.ps1')) + ' ' + $rest
   if ($testing) {
@@ -1535,10 +1971,17 @@ function Own-Arguments([string]$dir, [string]$rest) {
   return $a
 }
 
-# The PowerShell that runs the part that stays and its sends: Windows' own, as the two .cmd files use it. Only
-# when somebody has started this script in PowerShell 7 instead, it is that one.
+# The PowerShell that runs the part that stays and its sends: Windows' own, as the two .cmd files use it. When this
+# script runs in PowerShell 7 (on a Mac and on Linux always), it is that one.
+# On a Mac and on Linux the start file says which PowerShell it started, by the name it found it under (JLG_PWSH).
+# That name stays good when PowerShell is updated; the place the program itself lies in may not (a snap, for one,
+# puts every version into a folder of its own).
 function Own-PowerShell {
-  if ($PSVersionTable.PSEdition -eq 'Core') { try { return [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch { } }
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    $told = [string]$env:JLG_PWSH
+    if (-not $OnWindows -and $env:JLG_LAUNCHER -and $told.StartsWith('/') -and [System.IO.File]::Exists($told)) { return $told }
+    try { return [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch { }
+  }
   return (Join $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
 }
 
@@ -1549,7 +1992,12 @@ function Launch-Watch([string]$dir) {
 # Starts the one that stays. True when it runs a moment later.
 function Start-Watch([string]$dir) {
   if ($testing -and $Pace -eq '') { return $false }   # a test that did not ask for it gets none
-  try { Launch-Watch $dir } catch { $script:Why = 'Windows says: ' + $_.Exception.Message; return $false }
+  if ($OS -eq 'Windows') {
+    try { Launch-Watch $dir } catch { $script:Why = 'Windows says: ' + $_.Exception.Message; return $false }
+  } elseif ((System-Start) -ne 0) {   # a Mac and Linux: the system starts it, from the folder its file names
+    $script:Why = $Says + $script:Said
+    return $false
+  }
   $clock = [System.Diagnostics.Stopwatch]::StartNew()
   for ($i = 0; $i -lt 80 -and $clock.Elapsed.TotalSeconds -lt 40; $i++) {
     Start-Sleep -Milliseconds 250
@@ -1563,10 +2011,17 @@ function Start-Watch([string]$dir) {
 # Ends it, and waits until it has ended. It finishes a send it is in the middle of.
 function Stop-Watch {
   if (-not (Read-Watch)) { return $true }
-  try { $bell = [System.Threading.EventWaitHandle]::OpenExisting((Watch-Bell)); $bell.Set() | Out-Null; $bell.Close() } catch { }
+  if ($OS -eq 'Windows') {
+    try { $bell = [System.Threading.EventWaitHandle]::OpenExisting((Watch-Bell)); $bell.Set() | Out-Null; $bell.Close() } catch { }
+  } else {
+    try { [System.IO.File]::WriteAllText((Watch-End), 'end now', $Utf8) } catch { }
+  }
   $clock = [System.Diagnostics.Stopwatch]::StartNew()
   for ($i = 0; $i -lt 80 -and $clock.Elapsed.TotalSeconds -lt 40; $i++) {
-    if (-not (Read-Watch)) { return $true }
+    if (-not (Read-Watch)) {
+      if ($OS -ne 'Windows') { Drop-File (Watch-End) }   # (one that was ended by force meanwhile has left it)
+      return $true
+    }
     Start-Sleep -Milliseconds 250
   }
   return $false
@@ -1596,13 +2051,30 @@ function Last-Sent($state) {   # when anything was last sent from this PC, 0 for
 }
 
 function Run-Watch {
+  $hold = $null
   try {
     [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($statePath)) | Out-Null
+    if ($OS -ne 'Windows') {
+      Keep-Private ([System.IO.Path]::GetDirectoryName($statePath))
+      for ($try = 0; ; $try++) {   # (whoever asks whether one is running holds this file for a moment)
+        try {
+          $hold = New-Object System.IO.FileStream((Watch-Hold), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+          break
+        } catch { if ($try -ge 10) { throw }; Start-Sleep -Milliseconds 100 }
+      }
+      Drop-File (Watch-End)   # an "end now" that nobody heard is not meant for this one
+    }
     $file = New-Object System.IO.FileStream((Watch-Path), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
       [System.IO.FileShare]::Read)
-  } catch { return }   # one is running already
-  $bell = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, (Watch-Bell))
-  $bell.Reset() | Out-Null
+  } catch {   # one is running already
+    if ($hold) { $hold.Close() }
+    return
+  }
+  $bell = $null
+  if ($OS -eq 'Windows') {
+    $bell = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, (Watch-Bell))
+    $bell.Reset() | Out-Null
+  }
   $own = [System.Diagnostics.Process]::GetCurrentProcess()
   try { $own.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }   # the runs it starts have it too
   $program = Join $PSScriptRoot 'upload.ps1'
@@ -1610,7 +2082,7 @@ function Run-Watch {
   $network = On-Network $PSScriptRoot
   $since = Get-Now
   Write-Watch $file @{ since = $since; says = 'it has just started' }   # at once: whoever reads the file finds who holds it
-  $searched = 0; $next = 0; $fails = 0; $gone = 0; $off = 0; $other = ''; $troubles = 0; $fresh = $true; $again = $false
+  $searched = 0; $next = 0; $fails = 0; $gone = 0; $off = 0; $other = ''; $troubles = 0; $fresh = $true; $again = $false; $lost = $false
   $seen = ''; $still = $since
   while ($true) {
     $t = Get-Now
@@ -1620,13 +2092,13 @@ function Run-Watch {
       if ($s['auto'] -ne '1') {   # switched off; seen twice, since another program may hold the file for a moment
         $off++
         if ($off -ge 2) { break }
-        if ($bell.WaitOne(1000 * $StepEvery)) { break }
+        if (Wait-Bell $bell $StepEvery) { break }
         continue
       }
       $off = 0
       # ---- this program itself: gone, or another version in its place?
       $sign = File-Sign $program
-      if ($sign -eq '') { $gone++; if ($gone -ge 3 -and -not $network) { break } } else { $gone = 0 }
+      if ($sign -eq '') { $gone++; if ($gone -ge 3 -and -not $network) { $lost = $true; break } } else { $gone = 0 }
       if ($sign -ne '' -and $sign -ne $mine) { if ($sign -eq $other) { $again = $true; break }; $other = $sign }   # the same twice: it is all there
       # ---- the game's folders: looked for at the start and then once an hour
       if ($searched -eq 0 -or $t - $searched -ge 3600 -or $t -lt $searched -or ($script:Games.Count -eq 0 -and $t - $searched -ge 300)) {
@@ -1649,8 +2121,12 @@ function Run-Watch {
       elseif ($t - $last -lt $AutoEvery) { $says = 'there is something new; it waits two minutes after each send'; $pause = [Math]::Min($LookEvery, $AutoEvery - $t + $last) }
       else {
         Write-Watch $file @{ since = $since; looked = $t; says = 'sending now' }
-        $start = New-Object System.Diagnostics.ProcessStartInfo((Own-PowerShell), (Own-Arguments $PSScriptRoot '-Auto -Watched'))
-        $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.WorkingDirectory = $env:SystemRoot
+        if ($OS -eq 'Windows') {
+          $start = New-Object System.Diagnostics.ProcessStartInfo((Own-PowerShell), (Own-Arguments $PSScriptRoot '-Auto -Watched'))
+          $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+        } else { $start = Start-Info (Own-PowerShell) (Own-Words $PSScriptRoot @('-Auto', '-Watched')) }
+        $start.WorkingDirectory = '/'   # never this folder: it may be on the network
+        if ($OnWindows) { $start.WorkingDirectory = $env:SystemRoot }
         $run = [System.Diagnostics.Process]::Start($start)
         if (-not $run.WaitForExit(1800000)) { try { $run.Kill(); $run.WaitForExit() } catch { } }
         $code = $run.ExitCode
@@ -1669,12 +2145,32 @@ function Run-Watch {
       if ($fresh) { $fresh = $false; [GC]::Collect() }
       try { $own.MaxWorkingSet = $own.MaxWorkingSet } catch { }   # gives memory back to Windows while it waits
     } catch { $troubles++; if ($troubles -ge 20) { break } }
-    if ($bell.WaitOne([Math]::Max(1, $pause) * 1000)) { break }
+    if (Wait-Bell $bell ([Math]::Max(1, $pause))) { break }
   }
   $file.Close()
   try { [System.IO.File]::Delete((Watch-Path)) } catch { }
-  $bell.Close()
-  if ($again) { Launch-Watch $PSScriptRoot }
+  if ($OS -eq 'Windows') {
+    $bell.Close()
+    if ($again) { Launch-Watch $PSScriptRoot }
+    return
+  }
+  # A Mac and Linux. Automatic sending was switched off, or this program is gone: then what was set up for it goes
+  # too, also when nobody else takes it away (a send was still going when it was switched off, or the folder was
+  # deleted without switching it off).
+  $over = $lost
+  try {
+    if (-not $over) { $over = Switched-Off }
+    if ($over) {
+      if ($OS -eq 'Mac') { User-Number | Out-Null }   # asked now: in a moment this program's own folder may be gone
+      Remove-Entry (Read-State $statePath)
+      if (-not $lost) { Remove-Copy $true }
+    }
+  } catch { }
+  Drop-File (Watch-End)
+  $hold.Close()
+  if ($over) { Drop-File (Watch-Hold) }
+  if ($again) { System-Restart }                       # the system starts the other version, and ends this one
+  elseif ($over -and $OS -eq 'Mac') { Forget-Job }     # launchd forgets it, which ends this one: so it comes last
 }
 
 # The new text is written over the old one, and only then the file is cut to the new text's length. (Until 1.2.1
@@ -1692,46 +2188,91 @@ function Write-Watch($file, $w) {
 }
 
 # ---------------------------------------------------------------- a copy on this PC, for a program on a network folder
+# (and on a Mac for a program in a folder the Mac keeps programs in the background out of)
 function On-Network([string]$dir) {
+  if ($OS -ne 'Windows') { return $false }
   if ($dir.StartsWith('\\')) { return $true }
   try { return (New-Object System.IO.DriveInfo($dir.Substring(0, 1))).DriveType -eq [System.IO.DriveType]::Network } catch { return $false }
 }
 
-function Local-Dir { return (Join ([System.IO.Path]::GetDirectoryName($statePath)) 'Uploader') }
+function Local-Dir { return [System.IO.Path]::GetFullPath((Join ([System.IO.Path]::GetDirectoryName($statePath)) 'Uploader')) }
 
 function Version-In([string]$dir) {   # the version of the program in a folder, $null when none is there
   try { return [version][regex]::Match([System.IO.File]::ReadAllText((Join $dir 'upload.ps1'), $Utf8), "(?m)^\`$Version = '(\d+\.\d+\.\d+)'").Groups[1].Value } catch { return $null }
 }
 
-# Sets $script:Base, the folder automatic sending starts from: this one, or, when this one is on the network and the
-# player says yes, a copy on this PC. An automatic run never asks and never copies.
+# Why automatic sending should start from a copy and not from the folder $dir, or '' when it may start from there.
+#   Windows: 'network', when the folder is on the network: often it cannot be reached yet right after sign-in.
+#   A Mac:   'kept out', when the folder is one the Mac keeps programs that run in the background out of, or asks
+#            about each time: Desktop, Documents and Downloads, what iCloud and its kin keep in step, other disks.
+function Copy-Why([string]$dir) {
+  if ($OS -eq 'Windows') { if (On-Network $dir) { return 'network' }; return '' }
+  if ($OS -ne 'Mac') { return '' }
+  $tops = @((Rooted '/Volumes'))
+  foreach ($p in 'Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents', 'Library/CloudStorage') { $tops += (Join $HomeDir $p) }
+  foreach ($t in $tops) { try { if (Inside $dir ([System.IO.Path]::GetFullPath($t))) { return 'kept out' } } catch { } }
+  return ''
+}
+
+# The copy itself: the program, its start file and its two texts. On Windows the file that switches automatic
+# sending on and off as well. On a Mac also PowerShell, when the start file fetched it into this folder: the
+# copy cannot use one that lies where the Mac keeps it out.
+function Copy-Program([string]$dir) {
+  [System.IO.Directory]::CreateDirectory($dir) | Out-Null
+  $names = @('upload.ps1', $LauncherName, 'README.txt', 'LICENSE')
+  if ($OS -eq 'Windows') { $names += 'Automatic sending on or off.cmd' }
+  foreach ($n in $names) {
+    if ([System.IO.File]::Exists((Join $PSScriptRoot $n))) { [System.IO.File]::Copy((Join $PSScriptRoot $n), (Join $dir $n), $true) }
+  }
+  $ps = Base-PowerShell $dir
+  if ($OS -eq 'Windows' -or -not (Inside $ps $dir) -or [System.IO.File]::Exists($ps)) { return }
+  $top = (Own-PowerShell).Substring($PSScriptRoot.Length).TrimStart('/', '\').Split([char[]]'/\')[0]   # "powershell-7.7.1"
+  Say 'PowerShell 7 lies in this folder, so it is copied too (about 200 MB). That takes a moment.'
+  Drop-File (Join $dir $top)
+  try { if ([System.IO.Directory]::Exists((Join $dir $top))) { [System.IO.Directory]::Delete((Join $dir $top), $true) } } catch { }
+  if ((Run-Tool 'cp' @('-Rp', (Join $PSScriptRoot $top), (Join $dir $top)) 900) -ne 0) { throw ('PowerShell could not be copied: ' + $script:Said) }
+}
+
+# Sets $script:Base, the folder automatic sending starts from: this one, or, when it should not start from this one
+# (see Copy-Why) and the player says yes, a copy beside this program's notes. An automatic run never asks and never copies.
 function Choose-Home($state) {
   $script:Base = $PSScriptRoot
-  if ($Auto -or -not (On-Network $PSScriptRoot)) { return }
+  $why = Copy-Why $PSScriptRoot
+  if ($Auto -or $why -eq '') { return }
   $dir = Local-Dir
   $there = Version-In $dir
-  if ($there -and $there -ge [version]$Version) { $script:Base = $dir; return }
-  if ($state['localcopy'] -eq '0' -and -not $Setup) { Say $NetworkNote; Say ''; return }
-  Say 'This program lies on a network folder. Automatic sending from there only works while Windows can reach that'
-  Say 'folder, which is often not so right after sign-in. A copy on this PC is better. It would go to'
+  if ($there -and $there -ge [version]$Version -and ($why -eq 'network' -or [System.IO.File]::Exists((Base-PowerShell $dir)))) { $script:Base = $dir; return }
+  if ($why -eq 'network') {
+    if ($state['localcopy'] -eq '0' -and -not $Setup) { Say $NetworkNote; Say ''; return }
+    Say 'This program lies on a network folder. Automatic sending from there only works while Windows can reach that'
+    Say 'folder, which is often not so right after sign-in. A copy on this PC is better. It would go to'
+  } else {
+    Say 'This folder is one the Mac keeps programs that run in the background out of (Desktop, Documents, Downloads,'
+    Say 'or another disk). So automatic sending needs a copy of this program in your Library. It would go to'
+  }
   Say ('  ' + $dir)
   if ($there) { Say ('where version ' + $there + ' is now.') }
+  if ($why -ne 'network') { Say '"Automatic sending on or off" takes the copy away again.' }
   if (-not (Ask 'Keep a copy there and let automatic sending use it?' 'y')) {
-    if (-not $script:NoAnswer) { $state['localcopy'] = '0' }
-    Say $NetworkNote
+    if ($why -eq 'network') {   # (a Mac is asked again the next time: without the copy there is no automatic sending there)
+      if (-not $script:NoAnswer) { $state['localcopy'] = '0' }
+      Say $NetworkNote
+    }
     Say ''
     return
   }
   try {
+    $ran = [bool](Read-Watch)
     if (-not (Stop-Watch)) { throw 'the one that is running did not end' }
-    [System.IO.Directory]::CreateDirectory($dir) | Out-Null
-    foreach ($n in 'upload.ps1', $LauncherName, 'Automatic sending on or off.cmd', 'README.txt', 'LICENSE') {
-      if ([System.IO.File]::Exists((Join $PSScriptRoot $n))) { [System.IO.File]::Copy((Join $PSScriptRoot $n), (Join $dir $n), $true) }
-    }
+    if ($ran -and $OS -eq 'Mac') { $script:CopyWhy = 'Automatic sending was ended for a moment, to put the copy of this program in its place.' }
+    Copy-Program $dir
     $script:Base = $dir
     $state.Remove('localcopy')
     Say 'Copied. Automatic sending uses that copy from now on.'
-  } catch { Say ('The copy was not made (' + $_.Exception.Message + ').'); Say $NetworkNote }
+  } catch {
+    Say ('The copy was not made (' + $_.Exception.Message + ').')
+    if ($why -eq 'network') { Say $NetworkNote }
+  }
   Say ''
 }
 
@@ -1740,8 +2281,12 @@ function Tell-Watch($state) {
   if ($testing -and $Pace -eq '') { return }
   $w = Read-Watch
   $why = ''
-  if ($w -and ($w['dir'] -ine $script:Base -or $w['version'] -ne [string](Version-In $script:Base))) {
-    if (-not (Stop-Watch)) { Say 'Automatic sending is running from another copy of this program, and did not end when told to. Restart the PC.'; Say ''; return }
+  if ($w -and (-not (Same-Path $w['dir'] $script:Base) -or $w['version'] -ne [string](Version-In $script:Base))) {
+    if (-not (Stop-Watch)) {
+      Say ('Automatic sending is running from another copy of this program, and did not end when told to. ' + @{ Windows = 'Restart the PC.'; Mac = 'Restart the Mac.'; Linux = 'Sign out and in again.' }[$OS])
+      Say ''
+      return
+    }
     $w = $null
     $why = 'Until now it ran from another copy, or an older version, of this program.'
   }
@@ -1752,15 +2297,21 @@ function Tell-Watch($state) {
     $state['watched'] = '1'
     return
   }
+  if ($why -eq '') { $why = $script:CopyWhy }
   if ($why -eq '') {
-    $why = 'It was ended in Task Manager, or did not start at the last sign-in to Windows.'
-    if ($state['watched'] -ne '1') { $why = 'Before version 1.2.0 it ran only once at each sign-in to Windows, and at most once in 20 hours.' }
+    $why = @{ Windows = 'It was ended in Task Manager, or did not start at the last sign-in to Windows.'
+      Mac = 'It was ended in Activity Monitor, or did not start at the last sign-in to this Mac.'
+      Linux = 'It was ended, or did not start at the last sign-in.' }[$OS]
+    if ($OS -eq 'Windows' -and $state['watched'] -ne '1') { $why = 'Before version 1.2.0 it ran only once at each sign-in to Windows, and at most once in 20 hours.' }
   }
   if (Start-Watch $script:Base) {
     $state['watched'] = '1'
-    Say ('Automatic sending is on, but was not running. ' + $why)
+    if ($why -eq $script:CopyWhy) { Say $why } else { Say ('Automatic sending is on, but was not running. ' + $why) }
     Say 'It is running now, in the background: it sends a moment after each logout or /reload.'
-  } else { Say ('Automatic sending is on, but is not running, and could not be started (' + $script:Why + ').') }
+  } else {
+    Say ('Automatic sending is on, but is not running, and could not be started (' + $script:Why + ').')
+    if ($OS -eq 'Mac') { Say 'If the Mac holds it back: open System Settings, General, Login Items, and allow "sh" in the background there.' }
+  }
   Say ''
 }
 
@@ -1839,7 +2390,7 @@ if ($statePath -eq '') {
     if ($data -eq '') { $data = Join $HomeDir '.local/share' }
     $statePath = Join $data 'JartinsLevelingGuide/uploader.txt'
   }
-  if (-not $OnWindows) { $statePath = [System.IO.Path]::GetFullPath($statePath) }
+  if ($OS -ne 'Windows') { $statePath = [System.IO.Path]::GetFullPath($statePath) }
 }
 $runsPath = Join ([System.IO.Path]::GetDirectoryName($statePath)) 'uploader-runs.txt'
 
@@ -1857,10 +2408,6 @@ trap {
   Finish 1 'FAILED' 'The program stopped at an error it did not expect.'
 }
 
-if (-not $CanAuto -and ($Auto -or $Watch -or $Watched)) {   # nothing of it can be reached there, whatever starts this
-  Write-Host $AutoLater
-  exit 2
-}
 if ($Watch) { Run-Watch; exit 0 }
 
 # one run at a time, so that a run by hand and an automatic one never send the same data twice
@@ -1876,8 +2423,7 @@ try {
   }
 } catch {
   if ([System.IO.File]::Exists($statePath + '.lock')) {
-    if ($CanAuto) { Say 'This program is already running, perhaps sending by itself just now. Wait a minute, then run it again.' }
-    else { Say 'This program is already running. Wait a minute, then run it again.' }
+    Say 'This program is already running, perhaps sending by itself just now. Wait a minute, then run it again.'
     Finish 2 '' ''
   }
   Say ('This program cannot keep its small file (' + $_.Exception.Message + '), so it cannot remember what it sends.')
@@ -1891,10 +2437,9 @@ if ($Auto -and -not $Watched -and $st['auto'] -eq '1' -and ((Read-Watch) -or (St
 }
 
 if ($Setup) {
-  if ($CanAuto) {
-    if ($st['auto'] -eq '1' -and (Read-Watch)) { Say 'Automatic sending is on, and running in the background.' }
-    Ask-AutoStart $st
-  } else { Say $AutoLater }
+  if ($st['auto'] -eq '1' -and (Read-Watch)) { Say 'Automatic sending is on, and running in the background.' }
+  Keep-Folder $st
+  Ask-AutoStart $st
   Ask-Numbers $st
   Write-State $statePath $st
   Finish 0 '' ''
@@ -1907,10 +2452,8 @@ if ($lastAuto.Count -gt 0 -and $lastAuto[0] -like '* | FAILED | *') {
   $p = $lastAuto[0] -split ' \| ', 4
   Say ('The last automatic run (' + $p[0] + ') did not work. ' + $p[3])
 }
-if ($CanAuto) {
-  Repair-AutoStart $st
-  if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
-}
+Repair-AutoStart $st
+if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
 
 $url = $Endpoint
 if ($url -eq '') { $url = $FormUrl }
@@ -1945,6 +2488,8 @@ if ($files.Count -eq 0) {
     Finish 2 'FAILED' $why
   }
 }
+
+Keep-Folder $st
 
 # ---- the codes in it. $savedSign: the files as they are now; what changes from here on is news again.
 $savedSign = Sign-Of $files
@@ -2005,13 +2550,12 @@ foreach ($s in $found) {
 if ($todo.Count -eq 0) {
   if ($waiting -eq 0) { $st['saves.done'] = $savedSign }
   $combat = Do-Combat $st
-  if ($CanAuto -and $null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
+  if ($null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
   Write-State $statePath $st
   if ($combat -eq 'FAILED') { Finish 1 'FAILED' ('The combat numbers were not sent: ' + $script:CombatWhy + '.') }
   if ($combat -eq 'sent') { Finish 0 'sent' ('Combat numbers, ' + $script:CombatWhy + '.') }
   if ($waiting -gt 0) { Finish 0 'waited' 'The last send was a moment ago.' }
   Say 'Nothing to do now. Play with the guide on, log out, and run this again.'
-  if (-not $CanAuto) { Say $AutoLater }
   Finish 0 'nothing new' 'Everything had been sent before.'
 }
 
@@ -2077,8 +2621,7 @@ if ($failed) {
 }
 if ($waiting -eq 0) { $st['saves.done'] = $savedSign; Write-State $statePath $st }
 $combat = Do-Combat $st
-if (-not $CanAuto) { Say 'Nothing more to do. Run this again after you have played.'; Say $AutoLater }
-elseif ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
+if ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
 elseif ($st['auto'] -eq '1') { Say 'Nothing more to do: automatic sending is on, so this also happens by itself after you play.' }
 else { Say 'Nothing more to do. Run this again after you have played.' }
 if ($combat -eq 'FAILED') { Finish 1 'FAILED' ([string]$sentParts + ' part(s) sent, but not the combat numbers: ' + $script:CombatWhy + '.') }
