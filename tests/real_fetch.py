@@ -1,6 +1,7 @@
 """The start file for a Mac and for Linux, for real: it fetches PowerShell 7 from Microsoft's release on github.com,
 checks it against the fingerprint it carries, unpacks it and starts it. Then the tests of the script are run once
-more, with the PowerShell that was just fetched.
+more, with the PowerShell that was just fetched. On a machine that has no PowerShell of its own, automatic sending
+with the system's own tools (tests/real_auto.py) is run with the fetched one too.
 
     python3 tests/run.py real-fetch
 
@@ -22,6 +23,7 @@ Write-Host ('version=' + [string]$PSVersionTable.PSVersion)
 Write-Host ('telemetry=' + $env:POWERSHELL_TELEMETRY_OPTOUT)
 Write-Host ('update=' + $env:POWERSHELL_UPDATECHECK)
 Write-Host ('launcher=' + $env:JLG_LAUNCHER)
+Write-Host ('told=' + $env:JLG_PWSH)
 Write-Host ('args=' + ($args -join '|'))
 exit 7
 """
@@ -64,7 +66,8 @@ def check():
             return r.returncode, (r.stdout or "") + (r.stderr or "")
 
         def ran(out, what):
-            for line in ("edition=Core", "version=" + VERSION, "telemetry=1", "update=Off", "launcher=1", "args=one|two words"):
+            for line in ("edition=Core", "version=" + VERSION, "telemetry=1", "update=Off", "launcher=1", "args=one|two words",
+                         "told=" + os.path.join(tool, "powershell-" + VERSION, "pwsh")):   # the start file says which PowerShell it started
                 assert line in out.splitlines(), "%s: PowerShell did not say %r:\n%s" % (what, line, out)
 
         # a no: nothing is fetched and nothing is changed
@@ -96,11 +99,14 @@ def check():
         ran(out, "the next start")
 
         # the tests of the script itself, with this PowerShell
-        again = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "files", "sending", "combat", "systems"],
+        parts = ["files", "sending", "combat", "systems", "auto"]
+        if not shutil.which("pwsh"):   # this machine has no PowerShell of its own: the system's own tools start the fetched one
+            parts.append("real-auto")
+        again = subprocess.run([sys.executable, os.path.join(HERE, "run.py")] + parts,
                                capture_output=True, encoding="utf-8", errors="replace", timeout=3600,
                                env=dict(os.environ, JLG_POWERSHELL=os.path.join(home, "pwsh")))
         text = (again.stdout or "") + (again.stderr or "")
-        assert again.returncode == 0, "the tests with the PowerShell that was fetched failed:\n" + text
+        assert again.returncode == 0, "FAILED: the tests with the PowerShell that was fetched (%s):\n%s" % (" ".join(parts), text)
         return ("real fetch passed: %s fetched from Microsoft's release, checked, unpacked (%d MB) and started by the start file; "
                 "files PowerShell left in the home folder: %s\n%s" % (kind, unpacked, ", ".join(own) or "none", text.rstrip()))
     finally:

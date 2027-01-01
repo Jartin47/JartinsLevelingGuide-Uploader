@@ -1,6 +1,7 @@
 # Runs the uploader's tests (the "tests" folder) at every push and every pull request, on Windows, on a Mac and
 # on Linux. It reads this repository and nothing more: no secret, no token with rights to write, and no action
 # of anybody's. The files of the commit are fetched with git itself.
+# A step that fails says which system, which part and step, and what the program wrote.
 name: tests
 
 on:
@@ -72,10 +73,44 @@ jobs:
           if command -v pwsh >/dev/null 2>&1; then
             python3 -X utf8 tests/run.py
           else
-            echo "This machine has no PowerShell 7 of its own: here only the start file's tests run. The next step fetches one."
+            echo "This machine has no PowerShell 7 of its own: here only the start files' tests run. The next steps fetch one."
             python3 -X utf8 tests/run.py start
           fi
+      # For the steps below, which let the system itself start automatic sending. On GitHub's Linux machines nobody
+      # is signed in, so the systemd of the user these tests run as is not running. This step has the system start
+      # it, as it does when somebody signs in, and allows tests/real_auto.py to start it anew once, to play one more
+      # sign-in. That needs the machine's administrator, and is the only place anything here does: it is this
+      # workflow's and that one test's business on a machine that is thrown away afterwards. The program itself
+      # never asks for an administrator (tests/uploader_tests.py looks for that in its text).
+      - name: "Linux only: start this user's own systemd, as a sign-in does"
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          n=0
+          until systemctl --user show-environment >/dev/null 2>&1; do
+            n=$((n + 1))
+            if [ "$n" -gt 90 ]; then
+              echo "FAILED on Linux, in the workflow's own step: this user's systemd did not start within 90 seconds."
+              loginctl user-status "$(id -un)" || true
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "JLG_REAL_SIGNIN=1" >> "$GITHUB_ENV"
       # The one step that reaches beyond this repository: the start file fetches PowerShell 7.7.1 from Microsoft's
       # release on github.com into a temporary folder, checks it against the fingerprint it carries, and starts it.
+      # (On a machine without a PowerShell of its own, the step after this one is run here as well, with that one.)
       - name: Let the start file fetch PowerShell 7, and run the tests with that one
         run: python3 -X utf8 tests/run.py real-fetch
+      # Automatic sending for real: the Mac's launchd or Linux's systemd starts the part that stays, for the user
+      # these tests run as, in that user's own folder, and the program takes all of it away again. Nothing of it
+      # reaches the internet: the form is a web server on this machine.
+      - name: Let the system itself start automatic sending, and take it away again
+        run: |
+          if command -v pwsh >/dev/null 2>&1; then
+            python3 -X utf8 tests/run.py real-auto
+          else
+            echo "This machine has no PowerShell 7 of its own: the step before ran this with the one the start file fetched."
+          fi
