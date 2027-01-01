@@ -1078,10 +1078,12 @@ def check_background(r):
 
         # 50. (1.4.0) The copy of itself that the program keeps on the PC, for a folder on the network, goes with
         #     automatic sending: a no deletes what the program put there and then the folder, and nothing else. Not the
-        #     program's notes beside it, not the folder that was unpacked, not a folder of that name the program did
-        #     not mark as its own (an older version's copy, or the player's), nothing that lies deeper in it, and
-        #     nothing a link leads to. Until 1.2.1 the copy stayed.
-        mark = re.search(r"(?m)^\$CopyMark = '([^']+)'", raw("upload.ps1").decode("ascii")).group(1)
+        #     program's notes beside it, not the folder that was unpacked, nothing that lies deeper in it, and nothing
+        #     a link leads to. A folder of that name the program did not mark as its own (an older version's copy,
+        #     or the player's) goes only after a typed yes to a question of its own. Until 1.2.1 the copy stayed.
+        mark = re.search(r"(?m)^\$CopyMark = '([^']+)'", raw("upload.ps1").decode("ascii"))
+        assert mark, "test 50: upload.ps1 names no file that it marks its copy with ($CopyMark)"
+        mark = mark.group(1)
         whole = sorted(["Automatic sending on or off.cmd", "LICENSE", "README.txt", "Send my data.cmd", "upload.ps1", mark])
         made = set()
         start = lambda: dict(consent="1", **{"sent__" + pid: "%s 1" % digest})   # the notes of a PC that sent its saved file before
@@ -1247,53 +1249,109 @@ def check_background(r):
         until("test 50: its process", lambda: not alive(n))
 
         # a folder of that name which the program did not mark as its copy: version 1.2.1 and older left theirs so, and
-        # a player may put one there. It is never touched: not by a no in another folder (which says that it stays),
-        # not by a no in that folder itself, not by the part that stays when that runs from it
-        p = pc(auto="1", **start())
+        # a player may put one there. This version cannot tell which. So a window asks about it after the no to
+        # automatic sending, "Delete it too?", and only a typed yes deletes it. Nothing else ever touches such a
+        # folder: not a typed no, not Enter alone, not a window that is closed at the question, not a window that
+        # was started in that folder (it does not ask), not the start at sign-in, not the part that stays
+        old_copy = [name for name in whole if name != mark]   # what the copy of 1.2.1 held
+        asks = ("An older copy of this program lies in", "An older version of this program put it there, or you did: this version cannot tell which.")
+        it_stays = "The older copy stays where it is. The next no to automatic sending asks about it again."
+
+        def older(p):
+            """A copy beside the notes as version 1.2.1 left it, without the mark, and automatic sending running from it.
+            (Started as at sign-in: that start asks nothing and leaves the folder as it is.)"""
+            local = p.at("state/Uploader")
+            os.makedirs(local)
+            for name in old_copy:
+                shutil.copy(os.path.join(p.tool, name), local)
+            p.make_shortcut(os.path.join(local, "Send my data.cmd"))
+            p.remember(auto="1", **start())
+            code, out, reqs = p.run("-Auto", launcher=True, tool=local)
+            assert code == 0 and out.strip() == "" and stays(p) and sorted(os.listdir(local)) == old_copy, \
+                "test 50, automatic sending from an older copy: %d %r, the folder holds %s" % (code, out, sorted(os.listdir(local)))
+            return local
+
+        def asked(out, local, what):
+            flat = " ".join(out.split())
+            assert all(a in flat for a in asks) and os.path.normcase(local) in os.path.normcase(out), "test 50, %s: the window did not ask about the older copy, or not where it lies:\n%s" % (what, out)
+            return flat
+
+        p = pc(**start())
         p.save(digest)
-        local = tool_copy(SRC, p.at("state/Uploader"))
-        unmarked = sorted(os.listdir(local))
-        assert mark not in unmarked
-        p.make_shortcut(os.path.join(local, "Send my data.cmd"))
-        code, out, reqs = p.run("-Auto", launcher=True, tool=local)
-        assert code == 0 and out.strip() == "" and stays(p), "test 50, automatic sending from a folder the program did not mark: %d %r" % (code, out)
+        local = older(p)
         idle()
         n = stays(p)["pid"]
-        code, out, reqs = p.run("-Setup", "-Answer", "nn")
-        flat = " ".join(out.split())
-        assert code == 0 and "nothing of it is running" in flat and "a copy of this program that this version did not put there: an older version did, or you. It stays." in flat \
-            and os.path.normcase(local) in os.path.normcase(out), "test 50, a no beside a folder the program did not mark: %d\n%s" % (code, out)
+        code, out, reqs = p.run("-Setup", "-Answer", "nnn")   # a no to automatic sending, and a typed no to the question
+        flat = asked(out, local, "a typed no")
+        assert code == 0 and "nothing of it is running" in flat and it_stays in flat, "test 50, an older copy and a typed no: %d\n%s" % (code, out)
         until("test 50: its process", lambda: not alive(n))
-        assert sorted(os.listdir(local)) == unmarked, "test 50: a folder the program did not mark was touched by a no: %s" % sorted(os.listdir(local))
-        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=local)
-        assert code == 0 and "copy of this program" not in out and sorted(os.listdir(local)) == unmarked, "test 50, a no in a folder the program did not mark: %d\n%s" % (code, out)
-        p.remember(auto="1", **start())
+        assert sorted(os.listdir(local)) == old_copy, "test 50: an older copy was touched after a typed no: %s" % sorted(os.listdir(local))
+        code, out, reqs = p.run("-Setup", launcher=True, said="n\n\nn\n\n")   # asked again; Enter alone, in the real window's way
+        flat = asked(out, local, "Enter alone")
+        assert it_stays in flat and sorted(os.listdir(local)) == old_copy, "test 50, an older copy and Enter alone: the folder holds %s\n%s" % (sorted(os.listdir(local)), out)
+        code, out, reqs = p.run("-Setup", launcher=True, said="n\n")   # asked again; the window's input ends at the question, as when it is closed
+        flat = asked(out, local, "a window that is closed at the question")
+        assert it_stays in flat and sorted(os.listdir(local)) == old_copy, "test 50, an older copy and a window that is closed at the question: the folder holds %s\n%s" % (sorted(os.listdir(local)), out)
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=local)   # a window started in that very folder does not ask
+        assert code == 0 and asks[0] not in out and sorted(os.listdir(local)) == old_copy, "test 50, a no in a window started in the older copy: %d\n%s" % (code, out)
+        p.remember(auto="1", **start())   # the part that stays, running from it, when the notes say off and no window is there
         p.make_shortcut(os.path.join(local, "Send my data.cmd"))
         code, out, reqs = p.run("-Auto", launcher=True, tool=local)
-        assert code == 0 and stays(p), "test 50, automatic sending from that folder once more: %d %r" % (code, out)
+        assert code == 0 and out.strip() == "" and stays(p), "test 50, automatic sending from the older copy once more: %d %r" % (code, out)
         idle()
         n = stays(p)["pid"]
         p.remember(auto="0", **start())
         until("test 50: the part that stays ends when the notes say off", lambda: not stays(p) and not alive(n))
-        assert sorted(os.listdir(local)) == unmarked, "test 50: the part that stays ran from a folder the program did not mark, and touched it at its end: %s" % sorted(os.listdir(local))
+        assert sorted(os.listdir(local)) == old_copy, "test 50: the part that stays ran from an older copy, and touched it at its end: %s" % sorted(os.listdir(local))
+        # ... and a typed yes deletes it: what the program puts into a copy, and the folder. All else stays
+        p.write("state/keep me.txt", "beside the copy\r\n")
+        before = apart(p)
+        code, out, reqs = p.run("-Setup", "-Answer", "nyn")
+        flat = asked(out, local, "a typed yes")
+        assert code == 0 and "It was deleted." in flat and it_stays not in flat, "test 50, an older copy and a typed yes: %d\n%s" % (code, out)
+        gone, new = before - apart(p), apart(p) - before
+        ours = set(os.path.join(local, name) for name in old_copy + [""]) | {p.lnk}
+        assert gone == ours and not new - {p.runs}, "test 50: a yes to deleting an older copy took away, or made, more than it may.\nGone that should be there: %s\nStill there: %s\nNew: %s" % (
+            sorted(gone - ours), sorted(ours - gone), sorted(new))
+        assert p.remembered().get("consent") == "1" and p.remembered().get("sent." + pid, "").startswith(digest), "test 50: the program's notes did not stay: %s" % p.remembered()
+        code, out, reqs = p.run("-Setup", "-Answer", "nn")
+        assert code == 0 and asks[0] not in out, "test 50, a no when the older copy is gone: %d\n%s" % (code, out)
 
-        # a folder of that name that only leads to another folder (a link), which looks like a copy of the program's
-        # to the last file: nothing in the folder it leads to is touched
+        # a yes, and the folder holds more than the program puts into a copy (a whole unpacked folder, with a folder
+        # deeper in it): what the program puts there goes, the rest stays and the folder with it, and the window says so
         p = pc(auto="0", **start())
         p.save(digest)
-        link, elsewhere = p.at("state/Uploader"), p.at("drives/D/Elsewhere")
-        os.makedirs(elsewhere)
-        for name in whole:
-            shutil.copy(os.path.join(p.tool, name) if name != mark else os.path.join(p.tool, "LICENSE"), os.path.join(elsewhere, name))
+        local = tool_copy(SRC, p.at("state/Uploader"))
+        os.makedirs(os.path.join(local, "deeper"))
+        shutil.copy(os.path.join(p.tool, "upload.ps1"), os.path.join(local, "deeper"))
+        rest = sorted(set(os.listdir(local)) - set(old_copy))
+        assert len(rest) > 1 and mark not in rest, "test 50: the unpacked folder holds nothing but what a copy holds: %s" % rest
+        code, out, reqs = p.run("-Setup", "-Answer", "nyn")
+        flat = asked(out, local, "a typed yes, with more in the folder")
+        assert code == 0 and "It was deleted. Its folder stays, because something lies in it that this program does not put there." in flat, "test 50, a yes with more in the folder: %d\n%s" % (code, out)
+        assert sorted(os.listdir(local)) == rest and os.listdir(os.path.join(local, "deeper")) == ["upload.ps1"], "test 50: a yes with more in the folder left %s" % sorted(listing(local))
+
+        # a folder of that name that only leads to another folder (a link), which looks like a copy to the last file,
+        # with the mark and without it (and then a typed yes): nothing in the folder it leads to is touched
         linked = "a link in the copy's place was NOT tested (Windows made none here)"
-        if subprocess.run(["cmd", "/c", "mklink", "/J", link, elsewhere], capture_output=True).returncode == 0 and os.path.exists(os.path.join(link, mark)):
+        for held, typed, sentence in ((whole, "nn", "The copy of this program on this PC could not be deleted (it is a link to another folder)."),
+                                      (old_copy, "nyn", "It could not be deleted (it is a link to another folder).")):
+            p = pc(auto="0", **start())
+            p.save(digest)
+            link, elsewhere = p.at("state/Uploader"), p.at("drives/D/Elsewhere")
+            os.makedirs(elsewhere)
+            for name in held:
+                shutil.copy(os.path.join(p.tool, name if name != mark else "LICENSE"), os.path.join(elsewhere, name))
+            if subprocess.run(["cmd", "/c", "mklink", "/J", link, elsewhere], capture_output=True).returncode != 0 or not os.path.exists(os.path.join(link, "upload.ps1")):
+                break
             try:
-                code, out, reqs = p.run("-Setup", "-Answer", "nn")
+                code, out, reqs = p.run("-Setup", "-Answer", typed)
                 flat = " ".join(out.split())
-                assert code == 0 and "The copy of this program on this PC could not be deleted (it is a link to another folder)." in flat, "test 50, a no with a link in the copy's place: %d\n%s" % (code, out)
-                assert sorted(os.listdir(elsewhere)) == whole and os.path.exists(link), "test 50: what a link in the copy's place leads to was touched: %s" % sorted(os.listdir(elsewhere))
+                assert code == 0 and sentence in flat, "test 50, a no with a link in the copy's place (%s the mark): %d\n%s" % ("with" if mark in held else "without", code, out)
+                assert sorted(os.listdir(elsewhere)) == held and os.path.exists(link), "test 50: what a link in the copy's place leads to was touched: %s" % sorted(os.listdir(elsewhere))
             finally:
                 os.rmdir(link)   # the link itself; what it leads to stays
+        else:
             linked = "a link in the copy's place too"
         copied = "; ".join(sorted(made)) + "; " + linked
 

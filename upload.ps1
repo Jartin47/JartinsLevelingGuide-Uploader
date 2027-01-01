@@ -219,11 +219,13 @@ function Note-Run([string]$word, [string]$text) {
 # (On Windows, that is: there such a window closes by itself. On a Mac and on Linux it is a terminal, which stays.)
 function Finish([int]$code, [string]$word, [string]$text) {
   if ($word -ne '') { Note-Run $word $text }
-  # Windows: a copy of this program that a no to automatic sending left for later, because the part that stays was
-  # still busy. That part takes it away at its own end, but not while a run is going. So when it has ended by now,
-  # the copy goes here.
-  if ($script:CopyLater) { try { if (-not (Read-Watch)) { Remove-Copy $false } } catch { } }
   if ($script:Lock) { $script:Lock.Close() }
+  # Windows: a copy of this program that a no to automatic sending left for later, because the part that stays was
+  # still busy. That part deletes it at its own end, but not while a run is going. So when it has ended by now,
+  # the copy goes here. This comes after this run has let go of its lock: from then on that part sees no run
+  # going, and does it itself. It is looked for twice, for a part that looked for a run just before the lock went
+  # and is ending now.
+  if ($script:CopyLater) { try { foreach ($i in 1, 2) { if (-not (Read-Watch)) { Remove-Copy $false; break }; Start-Sleep -Milliseconds 500 } } catch { } }
   if ($OS -eq 'Windows' -and -not $Auto -and -not $env:JLG_LAUNCHER -and $Answer -eq '' -and -not [Console]::IsInputRedirected) {
     Write-Host ''
     Read-Host 'Press Enter to close this window' | Out-Null
@@ -1738,12 +1740,13 @@ function Forget-Job {   # a Mac: launchd forgets what it was told to start
 # %LOCALAPPDATA%\JartinsLevelingGuide\Uploader. The folder this runs from goes only when the part that stays asks
 # for it, at its own end: a window that was started in that folder cannot take it away (on Windows its start file
 # would break off in the middle, and the folder would stay, empty).
-# On Windows only a copy this program made goes (Copy-Marked). And of that only what this program put there, file
-# by file and by name, and then the folder when it is empty: nothing is looked for inside it, so nothing that lies
-# deeper and nothing a link leads to is ever touched, and neither are the notes beside it.
+# On Windows only a copy this program made goes (Copy-Marked), or one the player was asked about and said yes to
+# ($asked: see Tell-Copy). And of that only what this program puts there, file by file and by name, and then the
+# folder when it is empty: nothing is looked for inside it, so nothing that lies deeper and nothing a link leads
+# to is ever touched, and neither are the notes beside it.
 # $script:CopyLeft says afterwards why the folder is still there, when it is: 'other' (something lies in it that
 # this program did not put there; what it did put there is gone), or what Windows said.
-function Remove-Copy([bool]$own) {
+function Remove-Copy([bool]$own, [bool]$asked = $false) {
   $script:CopyLeft = ''
   $dir = Local-Dir
   if ($OS -eq 'Linux' -or ((Inside $PSScriptRoot $dir) -and -not $own)) { return }
@@ -1751,7 +1754,7 @@ function Remove-Copy([bool]$own) {
     try { if ([System.IO.Directory]::Exists($dir)) { [System.IO.Directory]::Delete($dir, $true) } } catch { }
     return
   }
-  if (-not (Copy-Marked)) { return }
+  if (-not $asked -and -not (Copy-Marked)) { return }
   $mark = Join $dir $CopyMark
   for ($try = 0; $try -lt 4; $try++) {   # (the part that stays has only just ended, and may still be on its way out)
     $script:CopyLeft = ''
@@ -1777,7 +1780,7 @@ function Remove-Copy([bool]$own) {
 
 # Windows: is the folder beside the notes a copy this program made? Copy-Program puts the file $CopyMark into it,
 # after the player's yes to keeping a copy there. (Version 1.2.1 and older left no such file. A copy of theirs
-# cannot be told from a folder the player put there, so it is never taken away: see End-Copy.)
+# cannot be told from a folder the player put there, so it goes only after a yes of its own: see Tell-Copy.)
 function Copy-Marked {
   try { return [System.IO.File]::Exists((Join (Local-Dir) $CopyMark)) } catch { return $false }
 }
@@ -1806,8 +1809,8 @@ function End-Copy([bool]$ended) {
   $dir = Local-Dir
   if (-not [System.IO.Directory]::Exists($dir)) { return }
   if (-not (Copy-Marked)) {
-    # Not known as this program's own: an older version made it, or the player put it there. It stays, and the
-    # window says so (unless this very window runs from it: then the player knows that folder).
+    # Not known as this program's own: an older version made it, or the player put it there. The window asks
+    # about it (Tell-Copy), unless this very window runs from it.
     if ((Version-In $dir) -and -not (Inside $PSScriptRoot $dir)) { $script:CopySaid = 'older' }
     return
   }
@@ -1823,6 +1826,9 @@ function End-Copy([bool]$ended) {
 }
 
 # Windows: what became of the copy on this PC when automatic sending was switched off, in the window's words.
+# About a copy that this version cannot know as its own it asks here, and only a typed yes deletes it: Enter
+# alone, no answer and a window that was closed leave it. (Only a window asks. The start at sign-in and the part
+# that stays never come here, and Remove-Copy takes no such copy from them.)
 function Tell-Copy {
   $said = $script:CopySaid
   $script:CopySaid = ''
@@ -1838,8 +1844,18 @@ function Tell-Copy {
     Say 'from. Delete that folder yourself when this window is closed, or answer no once more in the folder you unpacked:'
   }
   elseif ($said -eq 'older') {
-    Say 'Beside this program''s notes lies a folder with a copy of this program that this version did not put there: an'
-    Say 'older version did, or you. It stays. Delete it yourself if you like:'
+    Say 'An older copy of this program lies in'
+    Say ('  ' + (Local-Dir))
+    Say 'An older version of this program put it there, or you did: this version cannot tell which.'
+    if (Ask 'Delete it too?' 'n') {
+      Remove-Copy $false $true
+      if ($script:CopyLeft -eq '') { Say 'It was deleted.' }
+      elseif ($script:CopyLeft -eq 'other') { Say 'It was deleted. Its folder stays, because something lies in it that this program does not put there.' }
+      else { Say ('It could not be deleted (' + $script:CopyLeft + '). Delete that folder yourself, or answer no once more.') }
+    } else {
+      Say 'The older copy stays where it is. The next no to automatic sending asks about it again.'
+    }
+    return
   }
   else {
     Say ('The copy of this program on this PC could not be deleted (' + $said + ').')
@@ -2021,7 +2037,9 @@ function Ask-AutoStart($state) {
       Tell-Sending (Form-Host)
       if (-not (Ask 'Send it, whenever the guide has something new?')) {
         if ($state['auto'] -eq '1' -or (Read-Watch)) { End-AutoStart $state | Out-Null; Tell-Copy }   # what was set up without that yes goes
-        $state.Remove('auto')
+        # ("auto" goes from the notes, so that "Send my data" asks about automatic sending again. Not while a part
+        # that was still busy has the copy on this PC to delete: it does that only when the notes say off.)
+        if (-not $script:CopyLater) { $state.Remove('auto') }
         Write-State $statePath $state
         Say 'Automatic sending stays off: nothing is sent without your yes to that. "Send my data" asks again when it'
         Say 'has something to send.'

@@ -169,9 +169,12 @@ Automatic sending: what a yes sets up on Windows
     answer n once more.
   - Something lies in the folder that the program did not put there. That stays, and the folder with it.
   - The copy was made by version 1.2.1 or an older one. Those left no "This is a copy.txt", so this version
-    cannot tell such a copy from a folder you put there yourself, and leaves it alone. Delete it yourself if
-    you like. (When this version asks whether it may keep a copy there and you say yes, the copy is its own
-    from then on.)
+    cannot tell such a copy from a folder you put there yourself. The window asks: "An older copy of this
+    program lies in ... Delete it too?" Only if you type y is it deleted, by the same rule: the files named
+    above, and the folder when nothing else is in it. With n, with Enter alone, or if you close the window,
+    it stays, and the next n to automatic sending asks again. The window does not ask when it was started
+    in that very folder. Only a window ever asks: the start at sign-in and the part that stays never do, and
+    never delete such a folder.
 - If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes, and
   nothing starts at the next sign-in. The shortcut is still there and leads nowhere, and Windows says nothing
   about it. Delete the shortcut from the Startup folder by hand.
