@@ -1558,11 +1558,23 @@ def check_auto(r, rules):
             n = s.pid()
             code, out, reqs = p.run()
             assert "Automatic sending is running" in out and "needs a copy" not in out and s.pid() == n, s.told("test 44, by hand from Downloads:\n" + out)
-            # a newer version in Downloads: asked again, copied, and the part that stays is started from the new copy
+            # a newer version in Downloads, and a no to the copy: nothing is set up anew and nothing is started anew,
+            # and the window says what is true: the older copy is the one that sends by itself
             s.idle()
             ps1 = os.path.join(p.tool, "upload.ps1")
             text = io.open(ps1, encoding="ascii", newline="").read()
             io.open(ps1, "w", encoding="ascii", newline="").write(re.sub(r"(?m)^\$Version = '[\d.]+'", "$Version = '9.9.9'", text))
+            was = io.open(p.entry, encoding="utf-8", newline="").read()
+            code, out, reqs = p.run("-Answer", "n")
+            flat = " ".join(out.split())
+            assert "where version %s is now" % version in flat and "Then the older copy stays as it is, and it is the one that sends by itself: version %s, in" % version in flat and \
+                out.count(p.copy) >= 2 and "This version, 9.9.9, sends when you start it." in flat, s.told("test 44, a newer version and a no to the copy:\n" + out)
+            assert "does not work" not in out and "was not running" not in out and "Repaired" not in out and "Copied" not in out and \
+                "Automatic sending is running in the background, since" in out, s.told("test 44, a newer version and a no to the copy, what the window says of automatic sending:\n" + out)
+            assert s.pid() == n and (s.now() or {}).get("version") == version and same_file(s.now()["dir"], p.copy) and io.open(p.entry, encoding="utf-8", newline="").read() == was, \
+                s.told("test 44, a newer version and a no to the copy: something was set up or started anew")
+            # ... and a yes: asked again, copied, and the part that stays is started from the new copy
+            s.idle()
             code, out, reqs = p.run("-Answer", "y")
             assert "where version %s is now" % version in out and "Copied." in out and "was ended for a moment, to put the copy" in out and "It is running now" in out, \
                 s.told("test 44, a newer version:\n" + out)

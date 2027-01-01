@@ -2347,6 +2347,14 @@ function Choose-Home($state) {
     if ($why -eq 'network') {   # (a Mac is asked again the next time: without the copy there is no automatic sending there)
       if (-not $script:NoAnswer) { $state['localcopy'] = '0' }
       Say $NetworkNote
+    } elseif ($there -and [System.IO.File]::Exists((Base-PowerShell $dir))) {
+      # A Mac, and an older copy is there: automatic sending runs from it, and a no changes nothing in that. So it
+      # stays the folder automatic sending starts from (nothing is set up anew, nothing is started anew), and the
+      # window says what is true.
+      $script:Base = $dir
+      Say ('Then the older copy stays as it is, and it is the one that sends by itself: version ' + $there + ', in')
+      Say ('  ' + $dir)
+      Say ('This version, ' + $Version + ', sends when you start it.')
     }
     Say ''
     return
