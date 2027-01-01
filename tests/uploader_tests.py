@@ -2184,6 +2184,7 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
                                                                                          os.environ.get("JLG_POWERSHELL") or ("powershell.exe" if WINDOWS else "pwsh")))
     which = "%s %s on %s" % (("Windows PowerShell" if not core() else "PowerShell"), edition()[1], REAL)
     check_reads()
+    harness.check_listing()   # (a Mac and Linux: what the checks that nothing still runs rest on)
     tmp = scratch(avoid=combat_log.SECRET + PRIVATE)
     server, url = serve()
     r = Round(tmp, url, blob or made_up_blob(), reader or combat_reader)

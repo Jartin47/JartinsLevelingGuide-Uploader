@@ -129,6 +129,11 @@ class Real:
     def stays(self):
         return self.watch().get("pid")
 
+    def running(self):
+        """What runs of this test's program: the system's list, a line each (the number, the command line). Every
+        run of it is given this test's own notes (-State), and the part that stays is told of them by its file."""
+        return [l for l in harness.listed() if "upload.ps1" in l and self.state in l]
+
     def system_pid(self):
         """The number of what the system itself has running under the name, or None."""
         if MAC:
@@ -151,14 +156,14 @@ class Real:
         else:
             system = "systemctl --user status: %d\n%s\n  the system's notes about it:\n%s" % (
                 sh("systemctl", "--user", "status", "--no-pager", "--full", NAME) + (sh("journalctl", "--user", "--no-pager", "-n", "40", "-u", NAME)[1],))
-        running = sh("ps", "-A", "-o", "pid=,ppid=,args=")[1]
+        running = harness.listed("ppid")
         return "\n".join([
             "  the program wrote, in its last run:\n%s" % (self.last.rstrip() or "(nothing)"),
             "  the file that starts it (%s): %s" % (self.entry, ("\n" + read(self.entry)) if os.path.exists(self.entry) else "not there"),
             "  the program's notes: %s" % self.remembered(),
             "  the file of the part that stays: %s" % (read(self.state + ".watch").strip().replace("\r\n", " | ") or "there is none"),
             "  the list of runs: %s" % (read(self.runs).strip().replace("\n", " || ") or "empty"),
-            "  what runs of it: %s" % ([l.strip() for l in running.splitlines() if "upload.ps1" in l] or "nothing"),
+            "  what runs of it (the number, its parent's, the command line): %s" % ([l for l in running if "upload.ps1" in l] or "nothing"),
             "  requests the form on this machine got: %d" % len(Form.seen),
             "  " + system])
 
@@ -187,7 +192,7 @@ class Real:
 
     def gone(self, n, what):
         self.until(what + ": its process ends", lambda: not alive(n))
-        self.until(what + ": everything it started ends", lambda: not [l for l in sh("ps", "-A", "-o", "args=")[1].splitlines() if "upload.ps1" in l and self.state in l])
+        self.until(what + ": everything it started ends", lambda: not self.running())
         self.until(what + ": the system has nothing of it running", lambda: not self.system_pid())
 
     def on(self, tool=None, answer="yn", **env):
@@ -235,6 +240,10 @@ def steps(r, version, say):
     if True:
         # ---- 1. the machine as it is: nothing of this program is set up, and the system can be asked
         r.begin(1, "the machine as it is")
+        try:   # what the checks that nothing of it still runs rest on
+            harness.check_listing()
+        except AssertionError as e:
+            r.fail(str(e))
         r.must(not os.path.lexists(r.entry) and not os.path.lexists(r.link), "the file is there before anything was switched on")
         # the folders the program will have to make for its file, so that it can be seen that they go again
         r.made, d = [], os.path.dirname(r.entry)
@@ -460,7 +469,7 @@ def steps(r, version, say):
                 r.must(os.path.realpath(w.get("dir", "")) == os.path.realpath(r.copy), "what stays is not the copy: %s" % w)
                 mine = os.path.join(r.copy, "powershell-7.7.1", "pwsh")
                 r.must(os.access(mine, os.X_OK) and mine in read(r.entry), "the file does not name the copy's own PowerShell (%s)" % mine)
-                running = sh("ps", "-o", "comm=", "-p", str(n))[1].strip()
+                running = sh("ps", "-ww", "-o", "comm=", "-p", str(n))[1].strip()   # (-ww: without a terminal a Mac's "ps" cuts the line at 79 letters)
                 r.must(os.path.realpath(running) == os.path.realpath(mine), "the part that stays runs in %s, not in the copied PowerShell" % running)
                 r.until("the copy sends what the saved file has", lambda: r.sent() == r.digest)
                 r.off(tool=tool)
@@ -485,9 +494,8 @@ def clean_up(r, server):
         for f in (r.entry, r.link):
             if os.path.lexists(f):
                 os.remove(f)
-        for line in sh("ps", "-A", "-o", "pid=,args=")[1].splitlines():
-            if "upload.ps1" in line and r.state in line:
-                subprocess.run(["kill", "-9", line.split()[0]])
+        for line in r.running():
+            subprocess.run(["kill", "-9", line.split()[0]])
     except Exception:
         pass
     finally:

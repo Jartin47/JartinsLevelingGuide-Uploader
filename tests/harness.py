@@ -353,9 +353,52 @@ def started_here(top, lines=False):
                          "$_.CommandLine -like '*%s*' } | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }" % q)
         found = [l for l in out.splitlines() if l.split(" ")[0].isdigit()]
     else:
-        r = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, encoding="utf-8", errors="replace")
-        found = [l.strip() for l in r.stdout.splitlines() if top in l and ("pwsh" in l or "upload.ps1" in l)]
+        found = [l for l in listed() if top in l and ("pwsh" in l or "upload.ps1" in l)]
     return found if lines else [l.split(" ")[0] for l in found]
+
+
+def listed(*more, whole=False):
+    """A Mac and Linux: what runs, as "ps" lists it. A line each: the number, what else was asked for (more: "ppid"),
+    and the whole command line. With whole=True: (the lines, everything "ps" wrote, as it wrote it).
+
+    Each column is asked for with an -o of its own. "-o pid=,args=" is not the same to every "ps": to Linux' it can
+    be one column, pid, under the heading ",args=", and then no line has a command line (its manual: several -o
+    "when in doubt"). And "-ww" asks for the whole line: without a terminal a Mac's "ps" cuts every line at 79
+    letters, and a command line that names a temporary folder is longer than that. Either way a list came back,
+    and nothing in it was ever found: 1.4.0's first run on GitHub's machines asked in the old way."""
+    words = ["ps", "-A", "-ww", "-o", "pid="]
+    for m in more:
+        words += ["-o", m + "="]
+    r = subprocess.run(words + ["-o", "args="], capture_output=True, encoding="utf-8", errors="replace")
+    lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+    return (lines, "%s\n%s" % (r.stdout or "", r.stderr or "")) if whole else lines
+
+
+def check_listing():
+    """A Mac and Linux: the system's list of what runs names a program with its whole command line, however long it
+    is. started_here and end_all rest on that: were the command line left out or cut short, every check that
+    nothing still runs would pass whatever runs, and nothing that a failed test left behind would be ended."""
+    if WINDOWS:
+        return
+    # (the folder is never made: it is a word on a command line, as long as a temporary folder's name on a Mac)
+    top = os.path.join(tempfile.gettempdir(), "jlg-listed-%d" % os.getpid(), "-".join(["a folder with a long name"] * 6))
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", os.path.join(top, "upload.ps1")],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if started_here(top) == [str(child.pid)]:
+                return
+            time.sleep(0.1)
+        lines, wrote = listed(whole=True)
+        its = [l for l in lines if l.split(" ")[0] == str(child.pid)]
+        raise AssertionError(
+            "the system's list of what runs (ps -A -ww -o pid= -o args=) does not name a program with its whole command line. The tests started "
+            "process %d with a command line that ends in %s, and looked for it for 10 s.\n  found by that folder: %s\n  the list's line for that "
+            "process: %s\n  the list has %d lines; what \"ps\" wrote begins:\n%s"
+            % (child.pid, os.path.join(top, "upload.ps1"), started_here(top, lines=True) or "nothing", its or "none", len(lines), wrote[:1500]))
+    finally:
+        child.kill()
+        child.wait()
 
 
 LATE = []   # what end_all found only when it looked again: started while the others were being ended
