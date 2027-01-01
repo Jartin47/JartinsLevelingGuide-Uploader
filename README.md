@@ -1,7 +1,8 @@
 # Jartin's Leveling Guide: the uploader
 
 A small program for players of the WoW Forever addon **Jartin's Leveling Guide**. The guide records
-what it sees while you quest (quest givers, turn-in spots, objectives, flight masters, dungeon drops), and
+what it sees while you quest (quest givers, turn-in spots, objectives, flight masters, dungeon drops, and from
+version 2.28.5 of the guide on the innkeepers you talk to), and
 an addon cannot reach the internet. This program sends that record to the guide's author, so the routes get
 corrected. Running it is up to you: the addon works without it.
 
@@ -107,7 +108,10 @@ what to delete by hand if the folder went first.
   ("Delete it too?"), and deletes it only if you type y. The program's notes beside the copy stay.
 - Windows: nothing else changes in what you see or are asked. One more fault is mended: now and then **Send my
   data** took the part that runs in the background for gone, and started it anew.
-- Nothing new is sent: not which system you use, and not which PowerShell.
+- The program sends nothing new of its own: not which system you use, and not which PowerShell. What the guide
+  records is the guide's matter, and from its version 2.28.5 on its code holds three more things: the innkeepers
+  you talked to, the spot where a quest was picked up when the game names no giver, and up to five spots of an
+  objective that is done over a whole area. `README.txt` names them under "What is sent".
 
 ## What is new in 1.2.1
 - Fixed, for players who send combat numbers and play past midnight: 1.2.0 counted the last fight before midnight for

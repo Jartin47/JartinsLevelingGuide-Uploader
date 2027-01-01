@@ -271,6 +271,11 @@ What is sent
 - Quest givers and turn-in NPCs with their map spots, quest levels and ids, objective spots.
 - Flight masters, flight path spots, docks, where zones sit on the continent map.
 - Items seen dropping in dungeons (item ids and counts).
+- From version 2.28.5 of the guide on, three more things. The innkeepers you talked to: the innkeeper's name and
+  number, the spot, and whether it was a character of the Alliance or of the Horde that talked to them. The spot
+  where you picked a quest up, when the game does not say who gives it. And for an objective that is done over
+  a whole area up to five spots: the one that was always sent, and up to four more. These three are in the code
+  for the guide's author only; the copies of the guide do not pass them on to each other in game.
 - A random six-character install id, so that two reports from one copy are not counted twice.
 
 What is sent from the combat log, only if you say yes to it
