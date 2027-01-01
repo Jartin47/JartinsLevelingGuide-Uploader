@@ -2429,7 +2429,16 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
   exit 2
 }
 if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -lt 7) {
-  Say ('This program needs PowerShell 7. The one that started it is PowerShell ' + $PSVersionTable.PSVersion + ', which is too old. Nothing was sent.')
+  Say ('This program needs PowerShell 7 or newer. The one that started it is PowerShell ' + $PSVersionTable.PSVersion + ', which is too old. Nothing was sent.')
+  if ($Real -eq 'Windows') {
+    Say 'To get on: start "Send my data.cmd" in this folder instead. It uses the PowerShell that Windows has.'
+  } else {
+    if ([string]$env:JLG_PWSH -ne '') { Say ('The old one is ' + $env:JLG_PWSH) }
+    Say 'To get on: install PowerShell 7 or newer in its place, as Microsoft''s own page says:'
+    Say ('  https://learn.microsoft.com/powershell/scripting/install/' + @{ Mac = 'install-powershell-on-macos'; Linux = 'linux-overview' }[$Real])
+    Say 'Or take the old one away. Then "Send my data" no longer finds it, and offers to fetch PowerShell 7 into this'
+    Say 'folder. Then start this again.'
+  }
   exit 2
 }
 if ($System -ne '' -and $OS -cne $System) {

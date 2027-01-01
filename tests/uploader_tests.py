@@ -119,6 +119,12 @@ def check_files():
     line = re.search(r"(?m)^\$EntryLine = '([^']+)'\r?$", shipped).group(1)
     assert line == stand_ins.LINE, "the line the system is told to run is not the one tests/stand_ins.py knows:\n%s" % line
     assert "'%s'" % stand_ins.LABEL in shipped and "'%s'" % stand_ins.UNIT in shipped, "the names of the launch agent and of the user service are not the stand-ins' own"
+    # a PowerShell that is too old (6 or older, found under the name pwsh): the window says which one it is, what is
+    # needed, and how to get on. (Read in the text only: there is no such PowerShell here to run it with.)
+    old = shipped[shipped.index("$PSVersionTable.PSVersion.Major -lt 7"):][:1600]
+    for words in ("needs PowerShell 7 or newer", "$PSVersionTable.PSVersion + ', which is too old", "install-powershell-on-macos", "linux-overview",
+                  "offers to fetch PowerShell 7 into this", "Send my data.cmd"):
+        assert words in old, "what a PowerShell that is too old is told lacks %r" % words
     # the part that stays: the new text goes over the old one, and only then the file is cut to its length
     write = function_text("Write-Watch")
     assert 0 < write.index(".Write(") < write.index(".SetLength(") and "SetLength(0)" not in write, "Write-Watch empties its file before it writes"

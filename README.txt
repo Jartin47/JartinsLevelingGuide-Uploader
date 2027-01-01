@@ -114,6 +114,9 @@ The program is a PowerShell script. Windows has PowerShell built in. A Mac and L
   .config/powershell or .local/share/powershell. They are its own notes. Delete them too if you like.)
 - If you answer no, nothing is fetched and nothing is changed. The window then names Microsoft's own page on
   how to install PowerShell 7. Install it that way and start the file again.
+- If an old PowerShell (version 6 or older) is installed under the name "pwsh", the start file finds that one
+  and offers nothing. The program then says that it is too old and stops. Install PowerShell 7 or newer in its
+  place, or take the old one away: then the start file offers to fetch PowerShell 7 into this folder.
 - Automatic sending starts the same PowerShell that was used when you said yes to it. One that the start file
   fetched lies in this folder (the folder "powershell-7.7.1"): leave it there. When that PowerShell is gone or
   was moved, automatic sending starts nothing. The next "Send my data" says so and sets it right.
