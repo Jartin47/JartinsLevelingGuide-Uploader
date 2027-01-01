@@ -143,6 +143,14 @@ class Real:
         code, out = sh("systemctl", "--user", "show", "-p", "MainPID", "--value", NAME)
         return out.strip() if code == 0 and out.strip() not in ("", "0") else None
 
+    def system_rests(self):
+        """Whether the system itself has taken note that what it started has ended: launchd has nothing of it
+        running, systemd has the unit as "inactive" or "failed". A process that is ended by force is gone at once,
+        but the system that started it hears of that a moment later, and until then it still has it as running."""
+        if MAC:
+            return not self.system_pid()
+        return sh("systemctl", "--user", "show", "-p", "ActiveState", "--value", NAME)[1].strip() in ("inactive", "failed")
+
     def system_knows(self):
         """Whether the system would start it at the next sign-in, as far as it can be asked."""
         if MAC:
@@ -424,6 +432,13 @@ def steps(r, version, say, go):
         r.until("it is idle", lambda: "nothing new" in read(r.state + ".watch"))
         subprocess.run(["kill", "-9", str(n)])
         r.until("it is gone", lambda: not alive(n))
+        # The system that started it hears of its end a moment later. Asked to start it before that, systemd takes it
+        # for running still, says "done" and starts nothing, and when it then hears of the end nobody asks again: so
+        # the line was never run on GitHub's Linux machine with arm64, in 1.4.0's second round there. Only this test
+        # asks in that moment. At a sign-in the system has nothing of it from before, and the program itself never
+        # asks for a "start": it asks for a "restart", or a Mac for a "kickstart -k" or to load the file anew, which
+        # start it whatever the system took it for (allowed_calls in uploader_tests.py holds the program to that).
+        r.until("the system itself has taken note that it has ended", r.system_rests)
         os.rename(r.tool, r.tool + " gone")
         started = sh("launchctl", "kickstart", "gui/%s/%s" % (r.uid, NAME)) if MAC else sh("systemctl", "--user", "start", NAME)
         r.until("the line takes the file away (the system said %d: %s)" % started, lambda: not os.path.exists(r.entry) and not os.path.lexists(r.link))

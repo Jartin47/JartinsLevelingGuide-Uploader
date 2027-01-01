@@ -13,7 +13,7 @@ ever written outside the folder the file lies in. "Automatic sending on or off" 
 -Setup and does nothing else. The line starts PowerShell on the program, and takes its own file away when the
 program is gone.
 """
-import hashlib, io, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
+import hashlib, io, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
@@ -422,11 +422,12 @@ def check_shell(tmp, name, shell):
             finally:
                 os.chmod(c.tool, 0o755)
             assert code == 2 and not noted and not c.fetched() and "cannot be written to" in out, "a folder that cannot be written to: %d %s" % (code, out)
-        # 10. in a window (a terminal): it stays to be read. On Linux Enter ends it; a Mac's window says it can be closed
+        # 10. in a window (a terminal): it stays to be read. On Linux it waits for Enter, which ends it; a Mac's window
+        #     says it can be closed, and the file ends by itself
         for machine, words in ((("Linux", "x86_64", ""), "Press Enter to end."), (("Darwin", "arm64", ""), "You can close this window now.")):
             c = case(machine=machine)
             c.pwsh(c.at("bin"), "installed")
-            out = in_a_window(c)
+            out = in_a_window(c, waits=machine[0] != "Darwin")
             assert "the stand-in for PowerShell ran" in out and words in out, "in a window, %s:\n%s" % (machine[0], out)
     return n[0]
 
@@ -489,10 +490,10 @@ def check_switch_files(tmp, shell):
         for machine, words in ((("Linux", "x86_64", ""), "Press Enter to end."), (("Darwin", "arm64", ""), "You can close this window now.")):
             c = case(machine=machine, name=SWITCH[0])
             c.pwsh(c.at("bin"), "installed")
-            out = in_a_window(c)
+            out = in_a_window(c, waits=machine[0] != "Darwin")
             assert "the stand-in for PowerShell ran" in out and words in out, "in a window, %s:\n%s" % (machine[0], out)
             c = case(machine=machine, name=SWITCH[0], ps1=False)
-            out = in_a_window(c)
+            out = in_a_window(c, waits=machine[0] != "Darwin")
             assert "cannot work alone" in out and words in out, "alone in a window, %s:\n%s" % (machine[0], out)
     return n[0]
 
@@ -570,8 +571,15 @@ def check_line(tmp, shell):
     shutil.rmtree(top)
 
 
-def in_a_window(c):
-    """Starts the file with a terminal as its input and output, presses Enter, and gives what the terminal showed."""
+def in_a_window(c, waits):
+    """Starts the file with a terminal as its input and output, and gives what the terminal showed.
+    waits=True, as on Linux, where a window that a double-click opened closes with the program: the file says "Press
+    Enter" and has to wait for it. A second after it said so it must still be running; then Enter is pressed, and it
+    has to end. waits=False, as on a Mac, whose Terminal keeps the window: the file says that the window can be
+    closed, and has to end by itself. No key is pressed there.
+    (Until 1.4.0's second round on GitHub, Enter was pressed after a Mac's words too. A file that has said those is
+    done, and a Mac answers a key for a terminal that nobody holds any more with "Input/output error". Whether the
+    file had ended by then was a matter of a moment; on the Mac with Intel's chip it had, once.)"""
     import pty, select, time
     keep = ("TMPDIR", "LANG", "LC_ALL")
     e = {k: v for k, v in os.environ.items() if k in keep}
@@ -580,27 +588,47 @@ def in_a_window(c):
     master, slave = pty.openpty()
     p = subprocess.Popen([c.shell, os.path.join(c.tool, c.name)], stdin=slave, stdout=slave, stderr=slave, env=e, cwd=c.at("elsewhere"), close_fds=True)
     os.close(slave)
-    out, pressed, end = b"", False, time.time() + 120
-    while time.time() < end:
-        ready = select.select([master], [], [], 0.2)[0]
-        if ready:
-            try:
-                data = os.read(master, 4096)
-            except OSError:
-                data = b""
-            if not data:
+    out, said, pressed, end = b"", None, False, time.time() + 120
+    shown = lambda: out.decode("utf-8", "replace")
+    try:
+        while time.time() < end:
+            ready = select.select([master], [], [], 0.2)[0]
+            if ready:
+                try:
+                    data = os.read(master, 4096)
+                except OSError:
+                    data = b""
+                if not data:
+                    break   # nobody holds the terminal any more: the file has ended
+                out += data
+            if waits and not pressed and b"Press Enter" in out:
+                if said is None:
+                    said = time.time()
+                elif time.time() - said >= 1:   # it waits: a second later it is still there, and takes the key
+                    assert p.poll() is None, "the file said \"Press Enter\" and ended by itself, without waiting for the key:\n" + shown()
+                    try:
+                        os.write(master, b"\n")
+                    except OSError as x:
+                        raise AssertionError("the file said \"Press Enter\", and a second later nobody held the terminal to take the key (%s): it did not wait:\n%s" % (x, shown()))
+                    pressed = True
+            if p.poll() is not None and not ready:
                 break
-            out += data
-        if not pressed and (b"Press Enter" in out or b"close this window" in out):
-            os.write(master, b"\n")
-            pressed = True
-        if p.poll() is not None and not ready:
-            break
-    if p.poll() is None:
-        p.kill()
-    p.wait()
-    os.close(master)
-    return out.decode("utf-8", "replace")
+        try:
+            p.wait(timeout=10)
+            ended = True
+        except subprocess.TimeoutExpired:
+            ended = False
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+        os.close(master)
+    if waits:
+        assert pressed or b"Press Enter" not in out, "the file said \"Press Enter\" and ended by itself, without waiting for the key:\n" + shown()
+        assert ended, "the file did not end within two minutes%s:\n%s" % (" though Enter was pressed" if pressed else ", and never said \"Press Enter\"", shown())
+    else:
+        assert ended, "the file did not end by itself within two minutes (no key is pressed here: a Mac's window is only said to be closable):\n" + shown()
+    return shown()
 
 
 def check():
@@ -633,6 +661,9 @@ def check():
                 check_line(os.path.join(tmp, name), shell)
             except AssertionError as e:   # said once more with where it was
                 raise AssertionError("FAILED in the part \"start\", with the shell %s (%s) on %s:\n%s" % (name, shell, sys.platform, e))
+            except Exception:   # the test itself stopped: said with the shell too, which the error alone does not name
+                raise AssertionError("FAILED in the part \"start\", with the shell %s (%s) on %s: the test itself stopped:\n%s"
+                                     % (name, shell, sys.platform, traceback.format_exc().rstrip()))
             counts.append("%d folders with %s" % (folders, name))
         return ("start file tests passed: %s (\"Send my data\", \"Automatic sending on or off\" and the line the system runs at sign-in; "
                 "stand-ins for uname, curl, wget and PowerShell; nothing fetched)" % ", ".join(counts))

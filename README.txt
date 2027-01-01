@@ -142,7 +142,7 @@ What it does there:
 - It has no window and uses nearly no processor time. It does take memory for as long as you are signed in. On
   Windows it is one "Windows PowerShell" in Task Manager: about 75 MB in all, of which Windows puts all but some
   10 MB aside while it waits. On a Mac and on Linux it is one "pwsh" (PowerShell 7, a bigger program) in Activity
-  Monitor or in the system's list: about 100 to 150 MB.
+  Monitor or in the system's list: about 100 to 170 MB.
 - It ends when you sign out, or at once when you switch it off: start "Automatic sending on or off" and
   answer n. That also takes away what the yes set up. What that is on each system stands below. (Only while it
   is in the middle of a send, the window tells you to wait a minute and to start it again.)

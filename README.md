@@ -56,7 +56,7 @@ your own folder, and never asks for an administrator or a password. What a yes s
   started at that sign-in and nothing is taken away: it starts again at the next sign-in with the disk there, or
   when you start **Send my data**.
 - The part that stays takes memory for as long as you are signed in: about 75 MB on Windows (all but some 10 MB of
-  it put aside while it waits), and about 100 to 150 MB on a Mac and on Linux, where it is PowerShell 7.
+  it put aside while it waits), and about 100 to 170 MB on a Mac and on Linux, where it is PowerShell 7.
 - If you move the folder later, run **Send my data** once from the new place. If you want to delete the folder,
   switch automatic sending off first.
 
