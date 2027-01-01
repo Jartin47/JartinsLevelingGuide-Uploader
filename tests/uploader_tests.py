@@ -9,7 +9,7 @@ the file the part that stays writes), systems (a Mac and Linux: where the game a
 auto (a Mac and Linux: automatic sending, with stand-ins for the system's own tools, tests/stand_ins.py).
 Windows' own rules need Windows; a Mac's and Linux' rules are run on every system, on made-up computers.
 """
-import datetime, io, os, plistlib, re, shutil, socket, subprocess, threading, time, urllib.parse, zipfile
+import datetime, io, os, plistlib, re, shutil, socket, subprocess, tempfile, threading, time, urllib.parse, zipfile
 
 import combat_log, combat_reader, harness, stand_ins
 from harness import (FIELD, PRIVATE, REAL, RULES, SRC, WINDOWS, Form, MadeUpPC, answers, check_request, check_runs, core, edition, end_all,
@@ -146,7 +146,116 @@ def check_files():
         for word in ("uses:", "secrets.", "GITHUB_TOKEN", "pull_request_target", "write-all", ": write"):
             assert word not in text, "the workflow says %r" % word
         assert "\nenv:\n  JLG_TESTS_GO_ON: \"1\"\n" in text, "the workflow does not have the tests go on after a failure"
+    check_reach()
     return version
+
+
+def check_reach():
+    """Read in the text, before anything is run: nothing a test starts can reach this computer's own uploader or its
+    own game. That matters where the tests run on a PC whose player uses the uploader: there its notes and its copy
+    of itself lie in %LOCALAPPDATA%\\JartinsLevelingGuide, its shortcut lies in the Startup folder, and its part
+    that stays is running.
+    The program: it takes those real places only where -State or -StartupDir is empty, and a run that carries a
+    word of the tests (-Endpoint, -Pace, -Look) ends before that unless it names both. The copy it deletes lies
+    beside the notes and nowhere else. The game is looked for inside -Look alone. It ends no process but one it
+    started itself.
+    The tests: they name none of this computer's own places, they look for what runs only in their own folders, and
+    they end a process only by its number. (check_own_places runs the first of these.)"""
+    t = raw("upload.ps1").decode("ascii").replace("\r\n", "\n")
+
+    def once(words, what):
+        assert t.count(words) == 1, "upload.ps1, %s: these words stand in it %d times, and the tests count on once:\n%s" % (what, t.count(words), words)
+        return t.index(words)
+
+    # the notes (and with them the lock, the files of the part that stays, and the copy on the PC)
+    notes = once("$statePath = $State\nif ($statePath -eq '') {\n  if ($OS -eq 'Windows') { $statePath = Join $env:LOCALAPPDATA 'JartinsLevelingGuide\\uploader.txt' }\n",
+                 "the notes are in %LOCALAPPDATA% only when -State names no place")
+    once("$env:LOCALAPPDATA", "%LOCALAPPDATA% is read in one place")
+    # the Startup folder
+    once("  $dir = $StartupDir\n  if ($dir -eq '') { $dir = [Environment]::GetFolderPath('Startup') }\n", "the real Startup folder only when -StartupDir names none")
+    once("GetFolderPath('Startup')", "the real Startup folder is asked for in one place")
+    # a run with a word of the tests ends before either, unless it names its own
+    words = once("$testing = ($Endpoint -ne '' -or $Pace -ne '' -or $Look -ne '')\n", "what makes a run a test's")
+    once("$testing =", "what makes a run a test's is said in one place")
+    held = once("if ($testing -and $OS -eq 'Windows' -and ($State -eq '' -or $StartupDir -eq '')) {\n  Say 'A test has to name its own -State and -StartupDir.'\n  exit 2\n}\n",
+                "a test's run on Windows ends unless it names its own notes and Startup folder")
+    held_too = once("if ($testing -and $OS -ne 'Windows' -and $State -eq '' -and $Look -eq '') {\n  Say 'A test has to name its own -State, or a made-up PC with -Look.'\n  exit 2\n}\n",
+                    "a test's run on a Mac or Linux ends unless it names its own notes or a made-up PC")
+    assert words < held < held_too < notes, "upload.ps1: a test's run is not held back before the place of the notes is chosen"
+
+    # the copy on the PC: the folder "Uploader" beside the notes, and nothing but that folder
+    local = function_text("Local-Dir")
+    assert "GetDirectoryName($statePath)" in local and "'Uploader'" in local and "$env:" not in local, "upload.ps1, Local-Dir: the copy's folder is not the one beside the notes:\n" + local
+    copy = function_text("Remove-Copy")
+    assert "\n  $dir = Local-Dir\n" in copy and "$f = Join $dir $n\n" in copy and "\n  $mark = Join $dir $CopyMark\n" in copy, "upload.ps1, Remove-Copy: what it deletes is not named from the copy's folder"
+    assert re.findall(r"\]::Delete\(([^)]*)\)", copy) == ["$dir, $true", "$f", "$mark", "$dir"], \
+        "upload.ps1, Remove-Copy deletes something else than the copy's named files, its mark and its folder: %s" % re.findall(r"\]::Delete\(([^)]*)\)", copy)
+    # a whole folder with all that is in it goes in two places only, and never by Windows' rules
+    assert len(re.findall(r"Directory\]::Delete\([^\n]*?, \$true\)", t)) == 2 and "Remove-Item" not in t, "upload.ps1 deletes a whole folder in more places than the two a Mac has"
+    assert 0 < copy.index("if ($OS -eq 'Mac') {") < copy.index("Delete($dir, $true)") < copy.index("if (-not $asked -and -not (Copy-Marked)) { return }"), \
+        "upload.ps1, Remove-Copy: a whole folder is deleted outside a Mac's rules"
+    again = function_text("Copy-Program")
+    assert 0 < again.index("if ($OS -eq 'Windows') { return }") < again.index("Directory]::Delete("), "upload.ps1, Copy-Program: a whole folder is deleted by Windows' rules"
+
+    # the game is looked for inside -Look: Windows' own record, Battle.net's list, the game that runs, the drives
+    f = function_text("Folders-FromWindows")
+    assert f.split("\n")[1] == "  if ($Look -ne '') { return Lines-Of (Join $Look 'windows.txt') }" and t.count("HKLM:") == f.count("HKLM:") > 0 and t.count("HKCU:") == f.count("HKCU:") > 0, \
+        "upload.ps1: Windows' own record of the game is read although -Look names a made-up PC"
+    f = function_text("Folders-FromBattleNet")
+    assert "    $list = Join $env:ProgramData 'Battle.net\\Agent\\product.db'\n    if ($Look -ne '') { $list = Join $Look 'product.db' }\n" in f and t.count("$env:ProgramData") == 1, \
+        "upload.ps1: Battle.net's own list is read although -Look names a made-up PC"
+    f = function_text("Folders-FromRunningGame")
+    assert t.count("Get-Process") == 1 and 0 < f.index("if ($Look -ne '') {") < f.index("return $lines") < f.index("Get-Process"), \
+        "upload.ps1: the game that runs is looked for although -Look names a made-up PC"
+    f = function_text("Folders-Usual")
+    assert t.count("::GetDrives()") == 1 and 0 < f.index("if ($Look -ne '') {") < f.index("} else {") < f.index("::GetDrives()"), \
+        "upload.ps1: this PC's drives are looked at although -Look names a made-up PC"
+
+    # no process is ended but one the program started itself, and none is looked for but the game that runs
+    for word in ("Stop-Process", "taskkill", "GetProcessById", "GetProcessesByName", "GetProcesses()", "Get-CimInstance", "Get-WmiObject", "kill -"):
+        assert word not in t, "upload.ps1 says %r" % word
+    ends = [l.strip() for l in t.split("\n") if ".Kill()" in l]
+    assert len(ends) == 2 and all("$run.Kill()" in l for l in ends) and t.count("$run = [System.Diagnostics.Process]::Start($start)") == 2, \
+        "upload.ps1 ends a process that it did not start itself:\n%s" % "\n".join(ends)
+
+    # the tests: none of this computer's own places is named, and a process is ended by its number alone
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in sorted(n for n in os.listdir(here) if n.endswith(".py")):
+        text = io.open(os.path.join(here, name), encoding="utf-8").read().replace("\r\n", "\n")
+        if name == "uploader_tests.py":
+            # (without this function, which has to say the words it looks for, and without the one that gives its
+            #  runs made-up folders under two of those names)
+            for own in ("check_reach", "check_own_places"):
+                a = text.index("\ndef %s(" % own)
+                if own == "check_own_places":
+                    assert 'e.update(LOCALAPPDATA=p.at("own/Local"), APPDATA=p.at("own/Roaming"))' in text[a:text.index("\ndef ", a + 1)], \
+                        "check_own_places does not give its runs made-up folders"
+                text = text[:a] + text[text.index("\ndef ", a + 1):]
+        allowed = {"start_file_tests.py": {"LOCALAPPDATA": 1}, "real_auto.py": {"expanduser": 1}}.get(name, {})
+        for word in ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOMEPATH", "HOMEDRIVE", "expanduser", "winreg", "GetFolderPath", "shell:startup", "Start Menu",
+                     "/IM", "Stop-Process", "Get-Process", "pkill", "killall"):
+            n = (text.replace("LOCALAPPDATA", "") if word == "APPDATA" else text).count(word)
+            assert n == allowed.get(word, 0), "tests/%s says %r %d time(s), and %d is what the tests' proof that they reach no real place counts on" % (name, word, n, allowed.get(word, 0))
+        for m in re.finditer(r'"(taskkill|kill|tasklist)"([^\n]{0,24})', text):
+            want = {"taskkill": ', "/F", "/PID", ', "kill": ', "-9", ', "tasklist": ', "/FI", "PID eq '}[m.group(1)]
+            assert m.group(2).startswith(want), "tests/%s: %s is not asked by a process's number: %s" % (name, m.group(1), m.group(0))
+        if name == "start_file_tests.py":   # (read only: where Git keeps its own sh on Windows)
+            assert '"Git") for v in ("ProgramFiles", "ProgramW6432", "LOCALAPPDATA")]' in text, "tests/start_file_tests.py reads %LOCALAPPDATA% for something else than Git's own tools"
+        if name in ("real_auto.py", "real_fetch.py"):   # they work in the real user's folder, or fetch a program: never on Windows, and real-auto on GitHub's machines only
+            body = text[text.index("\ndef check("):]
+            assert body.index('assert os.name != "nt"') < body.index("mkdtemp" if name == "real_fetch.py" else "Real("), "tests/%s does not end at once on Windows" % name
+            if name == "real_auto.py":
+                assert body.index('if os.environ.get("GITHUB_ACTIONS") != "true":\n        return (') < body.index("Real("), "tests/real_auto.py can run outside GitHub's machines"
+    # what runs is looked for in the tests' own folders only
+    for bad in ("", "jlg-12345678", os.path.join("relative", "jlg-12345678"), tempfile.gettempdir(), os.path.join(tempfile.gettempdir(), "another", "jlg-12345678"),
+                os.path.dirname(os.path.realpath(tempfile.gettempdir())), os.path.join(tempfile.gettempdir(), "jlg-")):
+        try:
+            harness.own_folder(bad)
+        except AssertionError:
+            continue
+        raise AssertionError("the tests would look for what runs in %r, which is no folder of their own" % bad)
+    harness.own_folder(os.path.join(tempfile.gettempdir(), "jlg-abc12345", "w1"))
+    harness.own_folder(os.path.join(os.path.realpath(tempfile.gettempdir()), "jlg-listed-123"))
 
 
 def check_reads():
@@ -2310,6 +2419,44 @@ def check_switch(r):
     assert not os.path.exists(p.state), "a run that was refused wrote its notes"
 
 
+def check_own_places(r):
+    """Windows: a run that carries a word of the tests and does not name both its own notes and its own Startup
+    folder ends at once and has written nothing. So a test that forgot one of the two could not reach the uploader a
+    player uses on this PC: not its notes and its copy of itself in %LOCALAPPDATA%\\JartinsLevelingGuide, and not its
+    shortcut in the Startup folder. (For these runs %LOCALAPPDATA% and %APPDATA% are made-up folders all the same,
+    and every run names -Look, so that even a run that got through would look for the game in the made-up PC
+    alone and write where the test can see it.)"""
+    p = r.pc("Windows")
+    p.game(GAME["Windows"], r.pid, r.digest, r.one)   # a run that got through would have something to send
+    for d in ("own/Local", "own/Roaming"):
+        os.makedirs(p.at(d))
+    e = p.env()
+    e.update(LOCALAPPDATA=p.at("own/Local"), APPDATA=p.at("own/Roaming"))
+
+    def written():   # what a run of the program leaves: its notes and the files beside them, a shortcut, a copy of itself
+        found = [os.path.join(d, f) for d, _, files in os.walk(p.top) for f in files if f.lower().startswith("uploader") or f.lower().endswith(".lnk")]
+        return sorted(found + [os.path.join(d, x) for d, dirs, _ in os.walk(p.top) for x in dirs if x in ("JartinsLevelingGuide", "Uploader")])
+
+    assert not written(), "the test's own made-up PC holds what it looks for: %s" % written()
+    count = 0
+    for what, named in (("neither", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top]),
+                        ("neither, and -Look as the only word of the tests", ["-Look", p.top]),
+                        ("-State alone", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top, "-State", p.state]),
+                        ("-StartupDir alone", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top, "-StartupDir", p.startup])):
+        for mode in ([], ["-Setup", "-Answer", "yy"], ["-Auto"], ["-Watch"]):
+            Form.seen[:] = []
+            done = subprocess.run(ps_file(os.path.join(p.tool, "upload.ps1"), *(mode + named)), capture_output=True, encoding="utf-8", errors="replace",
+                                  timeout=300, stdin=subprocess.DEVNULL, env=e)
+            out = (done.stdout or "") + (done.stderr or "")
+            said = out.strip() == "" if mode == ["-Auto"] else "A test has to name its own -State and -StartupDir." in out   # (an automatic run has no window to say it in)
+            assert done.returncode == 2 and said and not Form.seen and not written() and not os.listdir(p.startup), \
+                ("a run with a word of the tests, %s named, %s: it ended with %d (2 is right), %d request(s) reached the form, and it left %s\n%s"
+                 % (what, " ".join(mode) or "by hand", done.returncode, len(Form.seen), written() + os.listdir(p.startup) or "nothing", out))
+            count += 1
+    assert not started_here(p.top), "a run that was held back left something running: %s" % started_here(p.top, lines=True)
+    return "%d runs held back" % count
+
+
 def found_once(r, p, what):
     """A game that the computer has under more than one name (a link leads to it): it is read once, named once and
     sent once. What is looked for is what the program itself writes: its line for each saved file it found, its
@@ -2567,6 +2714,7 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
         if "Windows" in play:
             part("finding", "the game found and automatic sending mended, Windows", check_finding, r)
             part("systems", "-System refused without a made-up computer", check_switch, r)
+            part("systems", "a test's run that does not name its own notes and Startup folder is held back", check_own_places, r)
             part("systems", "other letters in folder names, Windows", check_letters, r, "Windows")
         for x in play:
             part("combat", "combat numbers, %s" % x, check_combat, r, x)

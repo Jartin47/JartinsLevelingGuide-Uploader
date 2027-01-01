@@ -423,9 +423,25 @@ class MadeUpPC:
         assert os.path.normcase(self.shortcut() or "") == os.path.normcase(target), "the test could not make its shortcut"
 
 
+def own_folder(top):
+    """Gives the folder back when it is one of the tests' own: it lies in this computer's temporary folder, under a
+    folder whose name begins with "jlg-" (every folder the tests make there does). Anything else is refused.
+    What runs is looked for, and ended, only by such a folder in its command line (started_here, end_all). So no
+    test can find a program of this computer's own, such as the uploader a player uses, let alone end it: that
+    one's command line names no such folder."""
+    root = os.path.normcase(os.path.realpath(tempfile.gettempdir()))
+    full = os.path.normcase(os.path.realpath(top)) if top and os.path.isabs(top) else ""
+    below = full[len(root):].lstrip("\\/") if full.startswith(root.rstrip("\\/") + os.sep) else ""
+    first = re.split(r"[\\/]", below)[0]
+    assert first.startswith("jlg-") and len(first) > len("jlg-"), \
+        "the tests look for what runs only in a folder of their own (in %s, under a folder named jlg-...), not in %r" % (root, top)
+    return top
+
+
 def started_here(top, lines=False):
     """The numbers of the PowerShells that run with this folder in their command line: what a test started there.
     With lines=True each comes with its command line ("number line")."""
+    top = own_folder(top)
     if WINDOWS:
         q = top.replace("'", "''").replace("[", "`[").replace("]", "`]")
         out = ps_command("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -match '^(powershell|pwsh)' -and "
