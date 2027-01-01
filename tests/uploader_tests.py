@@ -158,7 +158,9 @@ def check_reach():
     The program: it takes those real places only where -State or -StartupDir is empty, and a run that carries a
     word of the tests (-Endpoint, -Pace, -Look) ends before that unless it names both. The copy it deletes lies
     beside the notes and nowhere else. The game is looked for inside -Look alone. It ends no process but one it
-    started itself.
+    started itself. The part that stays is told to end by a signal of Windows that has a name; the name is made from
+    the notes' place, so a test's signal is not a player's, and the program shares no other named thing with the
+    programs around it.
     The tests: they name none of this computer's own places, they look for what runs only in their own folders, and
     they end a process only by its number. (check_own_places runs the first of these.)
     It also reads the program as it was before a no deleted the copy on Windows (1.4.0 up to commit a647c73, which
@@ -227,6 +229,20 @@ def check_reach():
     ends = [l.strip() for l in t.split("\n") if ".Kill()" in l]
     assert len(ends) == 2 and all("$run.Kill()" in l for l in ends) and t.count("$run = [System.Diagnostics.Process]::Start($start)") == 2, \
         "upload.ps1 ends a process that it did not start itself:\n%s" % "\n".join(ends)
+
+    # the part that stays is told to end by a signal of Windows with a name, which every program of the same user
+    # could give. Its name is made from the notes' place: a test's notes are made-up, so its signal has another
+    # name than the one a player's part that stays waits for. (Every version since 1.2.0 names it this way.)
+    once("function Watch-Bell {   # Windows: what \"end now\" is said with\n"
+         "  return 'Local\\JartinsLevelingGuide-' + (Short-Hash ([System.Text.Encoding]::UTF8.GetBytes($statePath.ToLowerInvariant())))\n}\n",
+         "the signal that ends the part that stays is named after the notes' place")
+    assert t.count("EventWaitHandle") == 2 and t.count("EventWaitHandle]::OpenExisting((Watch-Bell))") == 1 and \
+        t.count("EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, (Watch-Bell))") == 1 and t.count("'Local\\") == 1 and "Global\\" not in t, \
+        "upload.ps1 gives or waits for a signal of Windows under another name than the one made from the notes' place"
+    # and nothing else is shared by a name, or kept by Windows for this user, that a test's run could leave behind
+    for word in ("Threading.Mutex", "Semaphore", "NamedPipe", "MemoryMappedFile", "SetEnvironmentVariable", "Set-ItemProperty", "New-ItemProperty", "Remove-ItemProperty",
+                 "Register-", "ScheduledTask", "schtasks", "reg add", "reg.exe"):
+        assert word not in t, "upload.ps1 says %r" % word
 
     # the tests: none of this computer's own places is named, and a process is ended by its number alone
     here = os.path.dirname(os.path.abspath(__file__))
