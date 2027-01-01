@@ -103,6 +103,8 @@ The program is a PowerShell script. Windows has PowerShell built in. A Mac and L
 - What arrives is checked against a fingerprint (SHA-256) that is written in the start file. If it does not
   match, the file is deleted and nothing of it is unpacked or started.
 - It asks for no password and installs nothing. Delete this folder and PowerShell is gone with it.
+  (PowerShell may leave a few small files of its own in your home folder, in .cache/powershell,
+  .config/powershell or .local/share/powershell. They are its own notes. Delete them too if you like.)
 - If you answer no, nothing is fetched and nothing is changed. The window then names Microsoft's own page on
   how to install PowerShell 7. Install it that way and start the file again.
 PowerShell 7 tells Microsoft that it was started, unless it is told not to. The start file tells it not to.

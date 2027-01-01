@@ -306,20 +306,35 @@ class MadeUpPC:
         assert os.path.normcase(self.shortcut() or "") == os.path.normcase(target), "the test could not make its shortcut"
 
 
-def started_here(top):
-    """The numbers of the PowerShells that run with this folder in their command line: what a test started there."""
+def started_here(top, lines=False):
+    """The numbers of the PowerShells that run with this folder in their command line: what a test started there.
+    With lines=True each comes with its command line ("number line")."""
     if WINDOWS:
         q = top.replace("'", "''").replace("[", "`[").replace("]", "`]")
         out = ps_command("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -match '^(powershell|pwsh)' -and "
-                         "$_.CommandLine -like '*%s*' } | ForEach-Object { $_.ProcessId }" % q)
-        return [n for n in out.split() if n.isdigit()]
-    r = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, encoding="utf-8", errors="replace")
-    return [l.split()[0] for l in r.stdout.splitlines() if top in l and ("pwsh" in l or "upload.ps1" in l)]
+                         "$_.CommandLine -like '*%s*' } | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }" % q)
+        found = [l for l in out.splitlines() if l.split(" ")[0].isdigit()]
+    else:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, encoding="utf-8", errors="replace")
+        found = [l.strip() for l in r.stdout.splitlines() if top in l and ("pwsh" in l or "upload.ps1" in l)]
+    return found if lines else [l.split(" ")[0] for l in found]
+
+
+LATE = []   # what end_all found only when it looked a second time: started while the others were being ended
 
 
 def end_all(top):
-    """Ends what a test left running in its folder (nothing, when all went well). Gives how many it were."""
-    left = started_here(top)
-    for n in left:
-        subprocess.run(["taskkill", "/F", "/PID", n] if WINDOWS else ["kill", "-9", n], capture_output=True)
-    return len(left)
+    """Ends what a test left running in its folder (nothing, when all went well). Gives what it ended: a line each,
+    the number and the command line."""
+    ended = []
+    for again in range(5):   # (what is ended may have started another a moment before)
+        left = started_here(top, lines=True)
+        if not left:
+            break
+        for l in left:
+            subprocess.run(["taskkill", "/F", "/PID", l.split(" ")[0]] if WINDOWS else ["kill", "-9", l.split(" ")[0]], capture_output=True)
+        ended += left
+        if again:
+            LATE.extend(left)
+        time.sleep(0.5)
+    return ended

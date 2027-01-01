@@ -10,7 +10,7 @@ offered). Windows' own rules need Windows; a Mac's and Linux' rules are run on e
 """
 import datetime, io, os, re, shutil, socket, subprocess, threading, time, urllib.parse, zipfile
 
-import combat_log, combat_reader
+import combat_log, combat_reader, harness
 from harness import (FIELD, PRIVATE, REAL, RULES, SRC, WINDOWS, Form, MadeUpPC, answers, check_request, check_runs, core, edition, end_all,
                      env, made_up_blob, powershell, ps_command, ps_file, saved_file, scratch, serve, started_here, tool_copy)
 
@@ -767,7 +767,7 @@ def check_background(r):
             while not stop.is_set():
                 text = watch_text(p)
                 reads[0] += 1
-                reads[1] += ("pid=%s\r\n" % first) not in text or not text.startswith("version=")
+                reads[1] += ("pid=%s\n" % first) not in text or not text.startswith("version=")   # (read as text: its line ends are "\n" here)
         reader_ = threading.Thread(target=read); reader_.start()
         try:
             looks(3)
@@ -1353,16 +1353,19 @@ class Result:
         return self.text
 
 
-def check(blob=None, reader=None, only=None, say=None):
+def check(blob=None, reader=None, only=None, say=None, rules=None):
     """Runs the tests and gives a Result: .text says what was run, .sent is the data codes as the form got them,
     .combat a record of combat numbers as the form got it.
 
     blob: "install digest time quests code code ..."; without it the codes are made up (harness.made_up_blob).
     reader: what reads a record of combat numbers back (tests/combat_reader.py unless another is given).
-    only: the parts to run (PARTS), all of them when nothing is named."""
+    only: the parts to run (PARTS), all of them when nothing is named.
+    rules: the systems whose rules are played ("Windows", "Mac", "Linux"), all this computer can play when none is named."""
     say = say or (lambda text: None)
     only = list(only or PARTS)
     assert not [o for o in only if o not in PARTS], "the parts are: " + ", ".join(PARTS)
+    play = [x for x in RULES if rules is None or x in rules]
+    assert play, "this computer cannot play the rules of %s (it can: %s)" % (rules, ", ".join(RULES))
     done = []
     if "files" in only:
         done.append("files: version %s, plain ASCII, line ends as each system needs them" % check_files())
@@ -1388,25 +1391,27 @@ def check(blob=None, reader=None, only=None, say=None):
         return got
 
     try:
-        for rules in RULES:
-            part("sending", "sending by hand, %s" % rules, check_sending, r, rules)
-        if WINDOWS:
+        for x in play:
+            part("sending", "sending by hand, %s" % x, check_sending, r, x)
+        if "Windows" in play:
             part("finding", "the game found and automatic sending mended, Windows", check_finding, r)
             part("systems", "-System refused without a made-up computer", check_switch, r)
             part("systems", "other letters in folder names, Windows", check_letters, r, "Windows")
-        for rules in RULES:
-            part("combat", "combat numbers, %s" % rules, check_combat, r, rules)
-        if "Mac" in RULES:
+        for x in play:
+            part("combat", "combat numbers, %s" % x, check_combat, r, x)
+        if "Mac" in play:
             part("systems", "a Mac's folders, questions and notes", check_mac, r)
-        if "Linux" in RULES:
+        if "Linux" in play:
             part("systems", "Linux' folders, questions and notes", check_linux, r)
         if not WINDOWS:
             part("systems", "-System refused without a made-up computer", check_switch, r)
-        if WINDOWS:
+        if "Windows" in play:
             part("background", "the file of the part that stays", check_watch_file, r)
             part("background", "the part that stays", check_background, r)
         left = end_all(tmp)
-        assert not left, "%d PowerShell(s) of the tests were still running at the end (they were ended)" % left
+        assert not left, "%d PowerShell(s) of the tests were still running at the end (they were ended):\n%s" % (len(left), "\n".join(left))
+        if harness.LATE:   # no fault by itself: the part that stays was ended by force, and had just started a run
+            say("  note: started while the part that stays was being ended, and ended too:\n    " + "\n    ".join(harness.LATE))
         return Result("uploader tests passed with %s, on %d made-up computers: %s" % (which, r.count, "; ".join(done)), r.sent, r.combat)
     finally:
         end_all(tmp)
