@@ -1066,19 +1066,22 @@ function Tell($w) {
     got = run("$Texts = @(\"%s\")\n" % whole + head + "[System.IO.File]::WriteAllText((Watch-Path), 'version=1')\nTell (Read-Watch)\nTell (Read-Watch)\n")
     assert got == ["nothing", "reads:0", "file:False"] * 2, "a file nobody holds: %s" % got
 
-    # Write-Watch: a long text, a short one, a long one again: the file is each of them, letter for letter, and is never
-    # cut to nothing in between (a reader with the file open sees its length at each step)
+    # Write-Watch: a long text, a short one, a long one again: after each the file is that text, letter for letter
+    # (that it says who holds it at every moment in between is checked with the part that stays itself, test 25)
     body = """$ErrorActionPreference = 'Stop'
 $Version = '1.3.0'
 """ + function_text("Write-Watch") + """
 $path = Join-Path $PSScriptRoot 'written.watch'
 $f = New-Object System.IO.FileStream($path, 'Create', 'ReadWrite', 'Read')
-$look = New-Object System.IO.FileStream($path, 'Open', 'Read', 'ReadWrite')
-function Now-Holds {
-  $look.Position = 0
-  $bytes = New-Object 'byte[]' $look.Length
-  [void]$look.Read($bytes, 0, $bytes.Length)
-  [Convert]::ToBase64String($bytes)
+$look = New-Object System.IO.FileStream($path, 'Open', 'Read', 'ReadWrite')   # somebody has it open to read all the while
+function Now-Holds {   # read anew each time: a reader that stays open may give what it read before (PowerShell 7's does)
+  $now = New-Object System.IO.FileStream($path, 'Open', 'Read', 'ReadWrite')
+  try {
+    $bytes = New-Object 'byte[]' $now.Length
+    $n = 0
+    while ($n -lt $bytes.Length) { $got = $now.Read($bytes, $n, $bytes.Length - $n); if ($got -le 0) { break }; $n += $got }
+    [Convert]::ToBase64String($bytes, 0, $n)
+  } finally { $now.Close() }
 }
 'pid:' + $PID
 Write-Watch $f @{ since = 5; looked = 7; says = ('x' * 200) }
