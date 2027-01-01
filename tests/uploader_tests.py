@@ -1746,9 +1746,10 @@ def check_auto(r, rules):
         s.idle()
         p.game(second, pid, "dddd50", one, at=1765700000 + 100)   # the same install, with newer data
         p.system("login")   # a sign-in: the part that stays begins anew, and looks for the game as it does at its start
-        s.until("test 49, a sign-in: it is started anew", lambda: s.now() and s.pid() != n)
+        s.until("test 49, a sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
         n = s.pid()
-        s.looks(5)
+        s.idle()   # (one that had found the second copy would be idle only after it has sent it)
+        s.looks(3)
         assert not Form.seen and sent_digest() == digest and "nothing new" in s.text(), \
             s.told("test 49: the part that stays looked beyond the folder that was kept (%d request(s), last sent %s)" % (len(Form.seen), sent_digest()))
         code, out, reqs = p.run()   # by hand: both are read and named, and the newer data goes
@@ -1765,7 +1766,7 @@ def check_auto(r, rules):
         os.remove(kept)   # the kept folder has the guide's saved file no more: now the other one counts
         p.game(second, pid, "dddd51", one, at=1765700000 + 200)
         p.system("login")
-        s.until("test 49, a second sign-in: it is started anew", lambda: s.now() and s.pid() != n)
+        s.until("test 49, a second sign-in: it is started anew", lambda: (s.now() or {}).get("looked") and s.pid() != n)
         s.until("test 49, the kept folder without the file: the part that stays looks everywhere, and sends", lambda: sent_digest() == "dddd51")
         n = s.pid()
         s.idle()
