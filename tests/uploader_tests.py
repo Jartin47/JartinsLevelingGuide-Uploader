@@ -1714,6 +1714,40 @@ def check_auto(r, rules):
         s.idle()
         assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 48: not switched off")
         s.gone(n, "test 48, switched off")
+
+        # 49. the part that stays, and the runs it starts, look nowhere else while the guide's saved file is found in
+        #     the game folder that was kept in the notes. A second copy of the game on another disk (a usual place, so
+        #     a search would find it) is read by a run by hand only. When the kept folder has the file no more, the
+        #     part that stays looks everywhere again.
+        second = "Volumes/Second Disk/Games/World of Warcraft/_forever_" if mac else GAME["Linux"]
+        p, s = pc(consent="1", **{"sent__" + pid: "%s 1" % digest})
+        kept = p.save(digest)
+        assert "It is running now" in p.run("-Setup", "-Answer", "yn")[1], s.told("test 49: not switched on")
+        assert same_file(p.remembered().get("folder", ""), p.at(game)), s.told("test 49: the game folder was not kept in the notes")
+        n = s.pid()
+        s.idle()
+        p.game(second, pid, "dddd50", one, at=1765700000 + 100)   # the same install, with newer data
+        p.system("login")   # a sign-in: the part that stays begins anew, and looks for the game as it does at its start
+        s.until("test 49, a sign-in: it is started anew", lambda: s.now() and s.pid() != n)
+        n = s.pid()
+        s.looks(5)
+        assert not Form.seen and sent_digest() == digest and "nothing new" in s.text(), \
+            s.told("test 49: the part that stays looked beyond the folder that was kept (%d request(s), last sent %s)" % (len(Form.seen), sent_digest()))
+        code, out, reqs = p.run()   # by hand: both are read and named, and the newer data goes
+        assert code == 0 and out.count("Saved file of the guide:") == 2 and "only the newer of the two is used" in out and answers(reqs) == one and sent_digest() == "dddd50", \
+            s.told("test 49, by hand with a second copy of the game: %d\n%s" % (code, out))
+        assert s.pid() == n, s.told("test 49: the part that stays is another one")
+        s.idle()
+        assert not Form.seen, s.told("test 49: after the run by hand the part that stays sent something")
+        os.remove(kept)   # the kept folder has the guide's saved file no more: now the other one counts
+        p.game(second, pid, "dddd51", one, at=1765700000 + 200)
+        p.system("login")
+        s.until("test 49, a second sign-in: it is started anew", lambda: s.now() and s.pid() != n)
+        s.until("test 49, the kept folder without the file: the part that stays looks everywhere, and sends", lambda: sent_digest() == "dddd51")
+        n = s.pid()
+        s.idle()
+        assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 49: not switched off")
+        s.gone(n, "test 49, switched off")
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()

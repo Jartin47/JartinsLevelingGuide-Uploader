@@ -234,6 +234,10 @@ On a Mac, let Battle.net show the game in the Finder and drag that folder into t
 it is the World of Warcraft folder inside drive_c of the folder that Wine, Lutris, Steam or Bottles made.
 
 If you have the game more than once, the program reads the guide's saved file in each and names them all.
+On a Mac and on Linux that goes for "Send my data" only. The part that stays for automatic sending reads the one
+game folder that "Send my data" found first (it is kept in the program's notes), and looks nowhere else for as
+long as the guide's saved file is there: it does not search your other disks from the background. So a second
+copy of the game on another disk is sent when you start "Send my data", not by itself.
 
 What is sent
 ------------

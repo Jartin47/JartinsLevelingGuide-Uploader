@@ -73,7 +73,8 @@ what to delete by hand if the folder went first.
 - It looks for the game in the usual places: on a Mac in `/Applications`, Battle.net's list and a few folders on
   every disk; on Linux inside the folders of Wine, Lutris, Steam's Proton and Bottles. Nobody has seen yet where
   the game really is there, so these places are a best guess. If it does not find the game, it asks for the folder
-  once and remembers it.
+  once and remembers it. Automatic sending there reads that one game folder and does not search the other disks:
+  a second copy of the game elsewhere is sent when you start **Send my data**.
 - `README.txt` has the details.
 
 ## What it is

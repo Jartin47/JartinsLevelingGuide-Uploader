@@ -485,6 +485,16 @@ function Folders-FromBattleNetInWine {
 
 function Find-Games([string]$remembered) {
   if ($Wow -ne '') { Add-GamesNear $Wow 'the folder given'; return }
+  # A Mac and Linux, the part that stays and the runs it starts: while the guide's saved file is found in the folder
+  # that was kept (see Keep-Folder; a folder the player typed is kept the same way), nothing else is looked at. The
+  # search over the usual places and the other disks is for a run by hand: from the background it could bring up
+  # the Mac's question about another disk out of nowhere, or hang on a disk on the network. Only when the kept
+  # folder has the file no more, the part that stays looks everywhere, as before. (Windows stays as it was.)
+  if ($OS -ne 'Windows' -and ($Watch -or $Auto) -and $remembered -and -not ($testing -and $Look -eq '')) {
+    Add-GamesNear $remembered 'the folder used before'
+    if (@(All-Saves).Count -gt 0) { return }
+    $script:Games = @()
+  }
   Add-GamesNear $PSScriptRoot 'near this program'
   if ($testing -and $Look -eq '') { return }   # a test that names no PC to look at never looks at the real one
   if ($remembered) { Add-GamesNear $remembered 'the folder used before' }
@@ -515,7 +525,8 @@ function All-Saves {
 # A Mac and Linux: the folder the guide's saved file was found in is kept in this program's notes, as a folder that
 # was typed is. The part that stays is started by the system, without the settings of the window this was started
 # in (WINEPREFIX, for one), and on a Mac perhaps from a copy that does not lie near the game: so it could not
-# find the game by itself in every place a run by hand finds it.
+# find the game by itself in every place a run by hand finds it. And while the saved file is there, the part that
+# stays looks nowhere else (see Find-Games).
 function Keep-Folder($state) {
   if ($OS -eq 'Windows' -or $Auto -or $Wow -ne '' -or $state['folder']) { return }
   if ($script:Games.Count -eq 0) { Find-Games '' }
