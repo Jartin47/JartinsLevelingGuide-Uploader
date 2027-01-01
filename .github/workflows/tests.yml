@@ -1,0 +1,81 @@
+# Runs the uploader's tests (the "tests" folder) at every push and every pull request, on Windows, on a Mac and
+# on Linux. It reads this repository and nothing more: no secret, no token with rights to write, and no action
+# of anybody's. The files of the commit are fetched with git itself.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows, ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows PowerShell 5.1
+            powershell: powershell.exe
+          - name: PowerShell 7
+            powershell: pwsh.exe
+    defaults:
+      run:
+        shell: bash
+    env:
+      JLG_POWERSHELL: ${{ matrix.powershell }}
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+      POWERSHELL_UPDATECHECK: "Off"
+    steps:
+      - name: Get the files of this commit
+        run: |
+          git init -q .
+          git config core.autocrlf false
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Run the tests
+        run: python -X utf8 tests/run.py
+
+  mac-and-linux:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Mac, Apple's chip"
+            os: macos-latest
+          - name: "Mac, Intel's chip"
+            os: macos-15-intel
+          - name: "Linux, x64"
+            os: ubuntu-latest
+          - name: "Linux, arm64"
+            os: ubuntu-24.04-arm
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+      POWERSHELL_UPDATECHECK: "Off"
+    steps:
+      - name: Get the files of this commit
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Run the tests with the PowerShell 7 this machine has
+        run: |
+          if command -v pwsh >/dev/null 2>&1; then
+            python3 -X utf8 tests/run.py
+          else
+            echo "This machine has no PowerShell 7 of its own: here only the start file's tests run. The next step fetches one."
+            python3 -X utf8 tests/run.py start
+          fi
+      # The one step that reaches beyond this repository: the start file fetches PowerShell 7.7.1 from Microsoft's
+      # release on github.com into a temporary folder, checks it against the fingerprint it carries, and starts it.
+      - name: Let the start file fetch PowerShell 7, and run the tests with that one
+        run: python3 -X utf8 tests/run.py real-fetch

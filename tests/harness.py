@@ -1,0 +1,325 @@
+"""What the tests of the uploader are built from: the PowerShell that runs the script, a web server on this
+computer that plays the form, and a made-up computer in a folder.
+
+Nothing here reaches the internet: the copy of the script that is run has its own address blanked, and every run is
+given the local one. Nor does a test look at this computer's own game: every run names a made-up computer (-Look),
+and the script looks at nothing outside that folder.
+
+The PowerShell is named from outside, by the environment variable JLG_POWERSHELL: a program's name or its whole path.
+Without it, it is Windows PowerShell ("powershell.exe") on Windows and PowerShell 7 ("pwsh") elsewhere.
+"""
+import http.server, io, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(HERE)                     # the folder with upload.ps1: these tests lie in its "tests" folder
+WINDOWS = os.name == "nt"
+REAL = "Windows" if WINDOWS else "Mac" if sys.platform == "darwin" else "Linux"
+# The made-up computers a test can build here, by the system whose rules the script follows on them. The script
+# takes another system's rules only on a made-up computer (-Look with -System); Windows' rules need Windows itself.
+RULES = {"Windows": ("Windows", "Mac", "Linux"), "Mac": ("Mac", "Linux"), "Linux": ("Linux", "Mac")}[REAL]
+
+FIELD = "entry.4242"
+AGENT = "Mozilla/5.0 (guide data uploader)"
+PRIVATE = ("SECRETACCT", "OTHERACCT", "Secretname", "Secretrealm", "Secretguild")
+LNK = "Jartins Leveling Guide - send my data.lnk"
+# PowerShell 7 tells Microsoft that it was started, and looks for a newer version of itself, unless it is told not to.
+QUIET = {"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
+# Words that belong to Windows alone: on a Mac and on Linux the window never says them.
+WINDOWS_WORDS = ("Windows", "Task Manager", ".cmd", "this PC", "the PC", "Explorer", "Startup", "shortcut", "Automatic sending")
+# What a request must never say: which system it comes from, or which PowerShell.
+TELLTALE = ("windows", "win32", "win64", "wow64", "linux", "ubuntu", "darwin", "macos", "mac os", "macintosh", "powershell", "pwsh", "microsoft", ".net")
+
+
+def powershell():
+    """The PowerShell these tests run the script in, as a whole path; None when there is none."""
+    name = os.environ.get("JLG_POWERSHELL") or ("powershell.exe" if WINDOWS else "pwsh")
+    return shutil.which(name) or (os.path.abspath(name) if os.path.isfile(name) else None)
+
+
+def env(**more):
+    """The environment of every program a test starts."""
+    e = dict(os.environ, **QUIET)
+    for k in ("WINEPREFIX", "XDG_DATA_HOME", "JLG_LAUNCHER", "JLG_TEST_ROOT"):   # a test that wants one sets it itself
+        e.pop(k, None)
+    e.update(more)
+    return e
+
+
+def ps_file(script, *args):
+    return [powershell(), "-NoProfile"] + (["-ExecutionPolicy", "Bypass"] if WINDOWS else []) + ["-File", script] + list(args)
+
+
+def ps_command(command, timeout=300, **kw):
+    """Runs a line of PowerShell and gives what it wrote."""
+    head = [powershell(), "-NoProfile"] + (["-ExecutionPolicy", "Bypass"] if WINDOWS else [])
+    r = subprocess.run(head + ["-Command", command], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
+                       stdin=subprocess.DEVNULL, env=env(), **kw)
+    return (r.stdout or "").strip()
+
+
+_edition = []
+
+
+def edition():
+    """("Desktop", "5.1...") for Windows PowerShell, ("Core", "7...") for PowerShell 7."""
+    if not _edition:
+        words = ps_command("[string]$PSVersionTable.PSEdition + ' ' + [string]$PSVersionTable.PSVersion").split()
+        assert len(words) == 2 and words[0] in ("Desktop", "Core"), "%s did not say which PowerShell it is: %r" % (powershell(), words)
+        _edition.append(tuple(words))
+    return _edition[0]
+
+
+def core():
+    return edition()[0] == "Core"
+
+
+def scratch(avoid=()):
+    """A folder for one round of tests. Its name is the real one, with no short form and no link in it: the tests
+    compare folder names with what the script says. Nor does its name hold a word the tests look for."""
+    while True:
+        d = os.path.realpath(tempfile.mkdtemp(prefix="jlg-"))
+        if not [w for w in avoid if w.lower() in os.path.basename(d).lower()]:
+            return d
+        os.rmdir(d)
+
+
+def checksum(text):   # the one the codes carry
+    h = 5381
+    for b in text.encode("ascii"):
+        h = (h * 33 + b) % 16777213
+    return "%06x" % h
+
+
+def made_up_blob(sizes=(30000, 12000, 800), quests=900):
+    """Data codes in the shape the guide makes them, with nothing in them: "install digest time quests code code ...".
+    The first is as long as a code can be (30,000 characters). The letters are the same at every run."""
+    rnd = random.Random(20261231)
+    install, digest = "5a17c3", "9e02b4"
+    letters = string.ascii_letters + string.digits + "_-"
+    codes = []
+    for size in sizes:
+        n = size - 20 - len(str(size))   # "JLG1." and the install, a checksum, the length, each with its point, then the rest
+        if len(str(n)) != len(str(size)):
+            n += 1
+        body = "".join(rnd.choice(letters) for _ in range(n))
+        codes.append("JLG1.%s.%s.%d.%s" % (install, checksum(body), len(body), body))
+        assert len(codes[-1]) == size
+    return "%s %s %d %d %s" % (install, digest, 1765700000, quests, " ".join(codes))
+
+
+def saved_file(pid, digest, codes, quests=900, at=1765700000, tail=""):
+    """A saved-variables file as the game writes it: no indentation, CRLF, keys in no particular order."""
+    L = ["", "JLGDB = {", '["settings"] = {', '["share"] = true,', '["shareAsked"] = true,', "},",
+         '["characters"] = {', '["Secretrealm-Secretname"] = {', '["guild"] = "Secretguild",', '["level"] = 41,', "},", "},",
+         '["collected"] = {', '["quests"] = {', '["A Quest Named JLG1.dddddd.eeeeee.5.AAAAA"] = {', '["note"] = "JLG1.dddddd.eeeeee.5.AAAAA",',
+         '["id"] = 77,', "},", "},", "},",
+         '["api"] = {', '["stage"] = {', '["state"] = "made",', '["parts"] = %d,' % len(codes or []), "},", "},",
+         '["share"] = {', '["pid"] = "%s",' % pid, "},"]
+    if codes is not None:
+        L += ['["uploadCode"] = {', '["codes"] = {']
+        L += ['"%s", -- [%d]' % (c, i + 1) for i, c in enumerate(codes)]
+        L += ["},", '["at"] = %d,' % at, '["quests"] = %d,' % quests, '["v"] = 1,', '["digest"] = "%s",' % digest,
+              '["pid"] = "%s",' % pid, '["version"] = "2.13.0",', "},"]
+    L += ['["questLevels"] = {', '["a grim task"] = 34,', "},", "}", tail]
+    return "\r\n".join(L)
+
+
+class Form(http.server.BaseHTTPRequestHandler):
+    """Plays the form: keeps every request, answers as the test planned (200 unless told otherwise)."""
+    seen, plan = [], []
+    hold = threading.Event()   # cleared: a request is kept waiting for its answer
+    hold.set()
+
+    def _take(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n).decode("ascii", "replace") if n else ""
+        Form.seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers.items()), "body": body})
+        Form.hold.wait(120)
+        status = Form.plan.pop(0) if Form.plan else 200
+        # the real form's two rules: an answer holds something that begins like a code, and is not too long
+        if status == 200 and not re.search(r"JLG1\.[0-9a-f]{6}\.[0-9a-f]{6}\.[0-9]+\.", urllib.parse.unquote_plus(body)):
+            status = 400
+        if n > 32500:
+            status = 413
+        self.send_response(status)
+        if status in (301, 302, 303, 307):
+            self.send_header("Location", "/login")
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    do_POST = _take
+    do_GET = _take
+
+    def log_message(self, *args):
+        pass
+
+
+def serve(port=0):
+    """Starts the form on this computer. Gives the server and its address."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Form)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, "http://127.0.0.1:%d/forms/d/e/TESTFORM/formResponse" % server.server_address[1]
+
+
+def tool_copy(src, dst):
+    """A copy of the program that never knows the real address: a run that lost its arguments could not reach it."""
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", ".github", "tests", "__pycache__", "powershell-*", "*.part"))
+    ps1 = os.path.join(dst, "upload.ps1")
+    text = io.open(ps1, encoding="ascii", newline="").read()
+    text, n = re.subn(r"(?m)^\$FormUrl = '[^']*'", "$FormUrl = ''", text)
+    text, m = re.subn(r"(?m)^\$FormField = '[^']*'", "$FormField = ''", text)
+    assert n == 1 and m == 1, "upload.ps1 no longer has its two address lines"
+    io.open(ps1, "w", encoding="ascii", newline="").write(text)
+    return dst
+
+
+def check_runs(path, *more):
+    """The list of runs says when and how, never who or where: looked at after every run a test makes."""
+    if not os.path.exists(path):
+        return
+    for line in io.open(path, encoding="utf-8").read().splitlines():
+        for word in PRIVATE + ("World of Warcraft", "_forever_", "WTF", "drive_c", os.environ.get("USERNAME") or os.environ.get("USER") or "\0") + more:
+            assert word.lower() not in line.lower(), "the list of runs holds %r: %s" % (word, line)
+        assert not re.search(r"[A-Za-z]:[\\/]|\\|/[A-Za-z.~]", line), "the list of runs holds a folder: " + line
+
+
+def answers(reqs):
+    """The codes in these requests; each request has to be one answer to the form with the code in it and nothing more."""
+    out = []
+    for q in reqs:
+        fields = urllib.parse.parse_qs(q["body"], keep_blank_values=True, strict_parsing=True)
+        assert q["method"] == "POST" and q["path"] == "/forms/d/e/TESTFORM/formResponse", "odd request: %s %s" % (q["method"], q["path"])
+        assert list(fields) == [FIELD] and len(fields[FIELD]) == 1, "more than the code was posted: %s" % list(fields)
+        out.append(fields[FIELD][0])
+    return out
+
+
+def check_request(q, *never):
+    """A request carries the code and nothing that tells who sent it, from where, or with what."""
+    around = q["path"] + "".join("%s: %s\n" % kv for kv in q["headers"].items())
+    for word in PRIVATE + ("dddddd.eeeeee", "BAKBAKBAK"):   # names in the saved file, the decoy and the .bak
+        assert word not in around + q["body"], "the request carries %r" % word
+    for word in never + (os.environ.get("USERNAME") or os.environ.get("USER") or "\0", os.environ.get("COMPUTERNAME") or "\0"):
+        assert word.lower() not in around.lower(), "the request names this computer or its user: %r" % word
+    for word in TELLTALE + edition()[1:]:
+        assert word not in around.lower(), "the request says what sent it (%r):\n%s" % (word, around)
+    assert q["headers"].get("User-Agent") == AGENT, "user agent: %r" % q["headers"].get("User-Agent")
+    assert q["headers"].get("Content-Type", "").startswith("application/x-www-form-urlencoded"), "content type"
+    assert "Cookie" not in q["headers"] and "Referer" not in q["headers"], "the request carries more headers than it needs"
+
+
+class MadeUpPC:
+    """A computer in a folder, by the rules of one system.
+
+    Windows: drives/C and drives/D, the program on C's desktop, and what Windows, Battle.net and the list of running
+    programs would name (windows.txt, product.db, running.txt), each only when a test writes it. Its notes and its
+    Startup folder are named to the script (state/, startup/).
+    A Mac and Linux: the folder is the top of the disk ("/"), "home" in it is the player's own folder, and the program
+    lies in its Downloads. Where the notes go is left to the script, so every run shows that it finds the place."""
+    def __init__(self, top, url, rules="Windows", tool=None):
+        self.top, self.url, self.rules = top, url, rules
+        self.windows = rules == "Windows"
+        self.tool = tool_copy(SRC, self.at(tool or ("drives/C/Users/someone/Desktop/JartinsLevelingGuide-Uploader" if self.windows else
+                                                    "home/Downloads/JartinsLevelingGuide-Uploader")))
+        self.notes = {"Windows": "state", "Mac": "home/Library/Application Support/JartinsLevelingGuide",
+                      "Linux": "home/.local/share/JartinsLevelingGuide"}[rules]
+        self.state, self.runs, self.startup = self.at(self.notes + "/uploader.txt"), self.at(self.notes + "/uploader-runs.txt"), self.at("startup")
+        self.lnk = os.path.join(self.startup, LNK)
+        self.more = {}   # what the environment of its runs has besides
+        for d in (("drives/D", "startup", "temp") if self.windows else ("home", "temp")):
+            os.makedirs(self.at(d), exist_ok=True)
+
+    def at(self, path):
+        return os.path.join(self.top, *path.split("/"))
+
+    def game(self, path, pid, digest, codes, account="SECRETACCT", parts=("WTF", "Account", "SavedVariables", "JartinsLevelingGuide.lua"), **kw):
+        sv = os.path.join(self.at(path), parts[0], parts[1], account, parts[2])
+        os.makedirs(sv, exist_ok=True)
+        f = os.path.join(sv, parts[3])
+        if digest:
+            io.open(f, "w", encoding="utf-8", newline="").write(saved_file(pid, digest, codes, **kw))
+        return f
+
+    def write(self, path, data):
+        os.makedirs(os.path.dirname(self.at(path)), exist_ok=True)
+        io.open(self.at(path), "wb").write(data.encode("utf-8") if isinstance(data, str) else data)
+
+    def real_launcher(self):
+        """Whether a run "as the player starts it" goes through the start file itself: "Send my data.cmd" on Windows
+        (it starts Windows PowerShell, so only in a round with that), "Send my data.sh" on a real Mac or Linux."""
+        return (self.windows and not core()) if WINDOWS else self.rules == REAL
+
+    def command(self, *args, launcher=False, tool=None, address=True):
+        tool = tool or self.tool
+        if launcher and self.real_launcher():
+            head = [os.path.join(tool, "Send my data.cmd")] if WINDOWS else ["sh", os.path.join(tool, "Send my data.sh")]
+        else:
+            head = ps_file(os.path.join(tool, "upload.ps1"))
+        where = ["-State", self.state, "-StartupDir", self.startup] if self.windows else ["-System", self.rules]
+        return head + list(args) + (["-Endpoint", self.url, "-Field", FIELD] if address else []) + where + ["-Look", self.top]
+
+    def env(self, launcher=False):   # a temporary folder of its own: the one the tests live in is temporary too
+        e = env(TEMP=self.at("temp"), TMP=self.at("temp"), **self.more)
+        if launcher:
+            if not self.real_launcher():
+                e["JLG_LAUNCHER"] = "1"   # what a start file tells the script
+            elif not WINDOWS:             # the start file looks for "pwsh" itself: it finds the one these tests use
+                e["PATH"] = os.path.dirname(powershell()) + os.pathsep + e.get("PATH", "")
+        return e
+
+    def run(self, *args, said=None, launcher=False, **kw):
+        Form.seen[:] = []
+        # one run writes to a window's input: a pipe that is read like a keyboard; all others get none
+        feed = {"stdin": subprocess.DEVNULL} if said is None else {"input": said}
+        r = subprocess.run(self.command(*args, launcher=launcher, **kw), capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=600, env=self.env(launcher), **feed)
+        check_runs(self.runs, self.top)
+        out = (r.stdout or "") + (r.stderr or "")
+        if not self.windows:
+            for word in WINDOWS_WORDS:
+                assert word not in out.replace(self.top, ""), "the window of a %s says %r:\n%s" % (self.rules, word, out)
+        return r.returncode, out, list(Form.seen)
+
+    def remembered(self):
+        for i in range(100):
+            try:
+                return dict(l.split("=", 1) for l in io.open(self.state, encoding="utf-8").read().splitlines() if "=" in l)
+            except FileNotFoundError:
+                if i >= 2: return {}
+            except PermissionError:   # the program is putting a new one in its place at this moment
+                pass
+            time.sleep(0.05)
+        raise AssertionError("the state file cannot be read")
+
+    def remember(self, **kw):
+        self.write(self.notes + "/uploader.txt", "".join("%s=%s\r\n" % (k.replace("__", "."), v) for k, v in kw.items()))
+
+    def shortcut(self):
+        q = self.lnk.replace("'", "''")
+        return ps_command("(New-Object -ComObject WScript.Shell).CreateShortcut('%s').TargetPath" % q) if os.path.exists(self.lnk) else None
+
+    def make_shortcut(self, target):
+        q = [s.replace("'", "''") for s in (self.lnk, target)]
+        ps_command("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.Save()" % tuple(q))
+        assert os.path.normcase(self.shortcut() or "") == os.path.normcase(target), "the test could not make its shortcut"
+
+
+def started_here(top):
+    """The numbers of the PowerShells that run with this folder in their command line: what a test started there."""
+    if WINDOWS:
+        q = top.replace("'", "''").replace("[", "`[").replace("]", "`]")
+        out = ps_command("Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -match '^(powershell|pwsh)' -and "
+                         "$_.CommandLine -like '*%s*' } | ForEach-Object { $_.ProcessId }" % q)
+        return [n for n in out.split() if n.isdigit()]
+    r = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, encoding="utf-8", errors="replace")
+    return [l.split()[0] for l in r.stdout.splitlines() if top in l and ("pwsh" in l or "upload.ps1" in l)]
+
+
+def end_all(top):
+    """Ends what a test left running in its folder (nothing, when all went well). Gives how many it were."""
+    left = started_here(top)
+    for n in left:
+        subprocess.run(["taskkill", "/F", "/PID", n] if WINDOWS else ["kill", "-9", n], capture_output=True)
+    return len(left)

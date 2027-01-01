@@ -1,0 +1,5 @@
+# what running the tests or the start file leaves in a checkout
+__pycache__/
+powershell-*/
+*.part
+combat-numbers-last-sent.txt

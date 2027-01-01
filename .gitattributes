@@ -1,5 +1,9 @@
-# The four files players get keep Windows line ends byte for byte, in the repository and in any zip of it:
-# cmd.exe, Windows PowerShell and Notepad read them.
+# The files players get for Windows keep Windows line ends byte for byte, in the repository and in any zip of
+# it: cmd.exe, Windows PowerShell and Notepad read them.
 *.cmd -text
 *.ps1 -text
 README.txt -text
+# A Mac's and Linux' start files keep Unix line ends byte for byte: their shell reads no others. They are also
+# marked as programs in git (mode 100755), and only a zip that git makes carries that mark: tests/release_zip.py.
+*.command -text
+*.sh -text

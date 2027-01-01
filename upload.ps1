@@ -13,16 +13,23 @@
 # No names, and never a line of the log. What exactly: see "the combat log: numbers only" below, and the file
 # "combat-numbers-last-sent.txt" that is written beside this script after each send.
 #
-# With another yes it stays running in the background from sign-in on, watches the guide's saved file and sends when
-# the game has written it (at each logout and /reload): see "the part that stays running" below.
+# On Windows, with another yes, it stays running in the background from sign-in on, watches the guide's saved file
+# and sends when the game has written it (at each logout and /reload): see "the part that stays running" below.
+# On a Mac and on Linux that part comes with a later version; there this script only sends when you start it.
 #
 # What this script does: it finds the game folder, looks in the guide's saved file for those codes and for
 # nothing else, sends them, and remembers what it sent so the same data is not sent twice. It changes no game
-# file and needs no administrator rights. Run it with "Send my data.cmd" in this folder.
+# file and needs no administrator rights. Run it with "Send my data.cmd" in this folder on Windows, with
+# "Send my data.command" on a Mac and with "Send my data.sh" on Linux.
+#
+# It is one script for the three systems. On Windows it runs in Windows PowerShell 5.1, which is a part of
+# Windows. On a Mac and on Linux it runs in PowerShell 7, which the two start files find or, after a yes, fetch.
+# So nothing in here may be written in a way that only one of the two PowerShells reads.
 #
 # How it finds the game: it reads the names of folders in a few places (the folders above this one, the folder
 # you typed last time, the game's entry in Windows' list of programs, Battle.net's list of its games, a game
-# that is running, and the usual places on each drive). None of that is ever sent.
+# that is running, and the usual places on each drive; on a Mac the Applications folders and the other disks;
+# on Linux the folders that Wine, Lutris, Steam and Bottles make). None of that is ever sent.
 param(
   [switch]$Auto,            # started by the Startup shortcut: asks nothing, leaves the sending to the one that stays
   [switch]$Setup,           # only ask what may be sent by itself
@@ -35,12 +42,32 @@ param(
   [string]$StartupDir = '', # for the tests: another folder for the Startup shortcut
   [string]$Answer = '',     # for the tests: the answers to the questions, a letter each (y or n)
   [string]$Look = '',       # for the tests: a folder that plays this PC; nothing outside it is looked at
+  [string]$System = '',     # for the tests: 'Mac' or 'Linux', the system the made-up PC of -Look is; it does nothing without -Look
   [string]$Typed = '',      # for the tests: the folders typed when asked, with | between them
   [int]$Wait = 15,          # for the tests: seconds between two looks for the internet
   [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.2.1'
+$Version = '1.3.0'
+
+# ---------------------------------------------------------------- which system this is
+# The one place that tells the systems apart. Windows PowerShell 5.1 runs on Windows only and has no $IsMacOS or
+# $IsLinux, so they are asked for by name: where there is none, that gives nothing and is no error.
+#   $Real  the system this really runs on: its file system, its programs.
+#   $OS    the system whose rules are followed: where the game and this program's notes are, which words the player
+#          reads, what is offered. It is $Real, except in a test whose made-up PC (-Look) is a Mac or runs Linux.
+$Real = 'Windows'
+if ($PSVersionTable.PSEdition -eq 'Core' -and -not (Get-Variable -Name 'IsWindows' -ValueOnly -ErrorAction SilentlyContinue)) {
+  $Real = 'Linux'
+  if (Get-Variable -Name 'IsMacOS' -ValueOnly -ErrorAction SilentlyContinue) { $Real = 'Mac' }
+}
+$OS = $Real
+if ($Look -ne '' -and ($System -ceq 'Mac' -or $System -ceq 'Linux')) { $OS = $System }
+$OnWindows = ($Real -eq 'Windows')
+$CanAuto = ($OS -eq 'Windows')   # sending by itself: on a Mac and on Linux it comes with a later version
+$ThisPC = @{ Windows = 'this PC'; Mac = 'this Mac'; Linux = 'this computer' }[$OS]
+$AutoLater = 'Sending by itself is not there yet on ' + @{ Windows = 'Windows'; Mac = 'a Mac'; Linux = 'Linux' }[$OS] + ': it comes with a later version of this program.'
+$Says = @{ Windows = 'Windows says: '; Mac = 'The Mac says: '; Linux = 'The system says: ' }[$OS]
 
 # Where the codes go: the "formResponse" address of the author's form, and the name of the field that takes
 # the code (the form's one question). Players can open the same form at forms.gle/oQCDgwnpdmfdC45J9 and paste
@@ -61,6 +88,8 @@ $ShortcutName = 'Jartins Leveling Guide - send my data.lnk'
 $LauncherName = 'Send my data.cmd'
 $NumbersName = 'combat-numbers-last-sent.txt'
 $NoLog = 'No combat log was found for the numbers. To make one, type /combatlog in the game (from version 2.27.3 the guide has an option for it).'
+$ShellName = 'Windows PowerShell'
+if ($PSVersionTable.PSEdition -eq 'Core') { $ShellName = 'PowerShell 7 (pwsh)' }   # only when somebody started this script in it
 $NetworkNote = 'Automatic sending works only while the network folder this program lies on can be reached; better copy the folder onto this PC.'
 $epoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 $English = [System.Globalization.CultureInfo]::InvariantCulture
@@ -102,7 +131,7 @@ function Ask([string]$question, [string]$enter = '') {
 
 function Get-Now {   # seconds since 1970. In a test the made-up PC's clock may go ahead or back.
   $t = [Math]::Floor(([DateTime]::UtcNow - $epoch).TotalSeconds)
-  if ($Look -ne '' -and [System.IO.File]::Exists((Join $Look 'clock.txt'))) { try { $t += [int][System.IO.File]::ReadAllText((Join $Look 'clock.txt')) } catch { } }
+  if ($Look -ne '' -and [System.IO.File]::Exists((Join $Look 'clock.txt'))) { try { $t += [int][System.IO.File]::ReadAllText((Join $Look 'clock.txt'), $Utf8) } catch { } }
   return [int]$t
 }
 
@@ -126,7 +155,7 @@ function Write-State([string]$path, $s) {
     $lines = @()
     foreach ($k in ($s.Keys | Sort-Object)) { $lines += ($k + '=' + $s[$k]) }
     # written beside it and then put in its place, so that nobody ever reads half of it
-    [System.IO.File]::WriteAllLines($path + '.new', [string[]]$lines)
+    [System.IO.File]::WriteAllLines($path + '.new', [string[]]$lines, $Utf8)
     for ($try = 0; ; $try++) {
       try {
         if ([System.IO.File]::Exists($path)) { [System.IO.File]::Replace($path + '.new', $path, [NullString]::Value) } else { [System.IO.File]::Move($path + '.new', $path) }
@@ -141,7 +170,7 @@ function Write-State([string]$path, $s) {
 }
 
 function Read-Runs {
-  try { return @([System.IO.File]::ReadAllLines($runsPath) | Where-Object { $_ -ne '' }) } catch { return @() }
+  try { return @([System.IO.File]::ReadAllLines($runsPath, $Utf8) | Where-Object { $_ -ne '' }) } catch { return @() }
 }
 
 # One line about this run: the time, who started it, how it went. No names, no folders, no data.
@@ -156,15 +185,16 @@ function Note-Run([string]$word, [string]$text) {
     # the same failure again and again is one line, with the newest time
     if ($Watched -and $lines.Count -gt 0 -and $lines[-1].EndsWith($line.Substring(16)) -and $word -eq 'FAILED') { $lines = @($lines | Select-Object -SkipLast 1) }
     $lines = @($lines + $line | Select-Object -Last $KeepRuns)
-    [System.IO.File]::WriteAllLines($runsPath, [string[]]$lines)
+    [System.IO.File]::WriteAllLines($runsPath, [string[]]$lines, $Utf8)
   } catch { }
 }
 
 # The end of every run: notes it, and keeps the window open when upload.ps1 was started without its launcher.
+# (On Windows, that is: there such a window closes by itself. On a Mac and on Linux it is a terminal, which stays.)
 function Finish([int]$code, [string]$word, [string]$text) {
   if ($word -ne '') { Note-Run $word $text }
   if ($script:Lock) { $script:Lock.Close() }
-  if (-not $Auto -and -not $env:JLG_LAUNCHER -and $Answer -eq '' -and -not [Console]::IsInputRedirected) {
+  if ($OS -eq 'Windows' -and -not $Auto -and -not $env:JLG_LAUNCHER -and $Answer -eq '' -and -not [Console]::IsInputRedirected) {
     Write-Host ''
     Read-Host 'Press Enter to close this window' | Out-Null
   }
@@ -179,9 +209,95 @@ function When([double]$seconds) {
 # ---------------------------------------------------------------- finding the game
 function Join([string]$a, [string]$b) { try { return [System.IO.Path]::Combine($a, $b) } catch { return '' } }
 
+# A folder's name without the stroke at its end; the top of a drive, or of everything, keeps it.
+function Trim-Dir([string]$path) {
+  if ($OnWindows) {
+    $path = $path.TrimEnd('\')
+    if ($path -match '^[A-Za-z]:$') { $path += '\' }
+    return $path
+  }
+  $path = $path.TrimEnd('/')
+  if ($path -eq '') { return '/' }
+  return $path
+}
+
+# Linux tells capital letters from small ones in the names of folders and files; Windows does not, and a Mac
+# mostly does not.
+function Same-Path([string]$a, [string]$b) {
+  if ($Real -eq 'Linux') { return $a -ceq $b }
+  return $a -ieq $b
+}
+
+function Inside([string]$path, [string]$top) {   # is the folder $path the folder $top, or somewhere in it?
+  if (Same-Path $path $top) { return $true }
+  $top = $top.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+  return $path.Length -gt $top.Length -and (Same-Path $path.Substring(0, $top.Length) $top)
+}
+
+# The folder or file named $name in the folder $dir, whatever capital and small letters its name is written
+# with there: the game inside Wine does not care about them, Linux does. (On Windows every way of writing it
+# leads to the same one, so nothing is looked up.)
+function Find-Part([string]$dir, [string]$name) {
+  if ($dir -eq '') { return '' }
+  $p = Join $dir $name
+  if ($OnWindows -or $p -eq '' -or [System.IO.Directory]::Exists($p) -or [System.IO.File]::Exists($p)) { return $p }
+  try {
+    foreach ($e in [System.IO.Directory]::GetFileSystemEntries($dir)) {
+      if ([System.IO.Path]::GetFileName($e) -ieq $name) { return $e }
+    }
+  } catch { }
+  return $p
+}
+
+function Find-Parts([string]$dir, [string[]]$names) {
+  foreach ($n in $names) { $dir = Find-Part $dir $n }
+  return $dir
+}
+
+# The folders in a folder. Off Windows they come in no order at all, so they are put into one: the same PC
+# then gives the same answer every time.
+function Dirs-In([string]$dir, [string]$like = '*') {
+  $d = [System.IO.Directory]::GetDirectories($dir, $like)
+  if (-not $OnWindows) { [Array]::Sort($d, [System.StringComparer]::Ordinal) }
+  return , $d
+}
+
+# The files in a folder whose names fit. (Off Windows the system's own search tells capital letters from small.)
+function Files-In([string]$dir, [string]$like) {
+  if ($OnWindows) { return , [System.IO.Directory]::GetFiles($dir, $like) }
+  $f = @([System.IO.Directory]::GetFiles($dir) | Where-Object { [System.IO.Path]::GetFileName($_) -like $like })
+  [Array]::Sort($f, [System.StringComparer]::Ordinal)
+  return , $f
+}
+
+# Where a folder really is, when its name is only a signpost to it (a "symbolic link"). PowerShell 7.2 and later
+# can tell; where it cannot, the name itself is the answer.
+function Real-Dir([string]$path) {
+  try { $t = [System.IO.Directory]::ResolveLinkTarget($path, $true); if ($t) { return $t.FullName } } catch { }
+  return $path
+}
+
+# On a Mac and on Linux: a folder named from the top, such as /Applications. (In a test the made-up PC's top is
+# the folder -Look names, and its home folder is "home" in there: so a test never leaves that folder.)
+function Rooted([string]$path) {
+  if ($Look -eq '') { return $path }
+  return (Join $Look $path.TrimStart('/'))
+}
+
+# A folder the system's own settings name (WINEPREFIX, XDG_DATA_HOME), '' when it names none. It has to be a whole
+# folder name, and in a test it has to lie inside the made-up PC.
+function Own-Env([string]$name) {
+  $v = [string][Environment]::GetEnvironmentVariable($name)
+  try {
+    if ($v -eq '' -or -not [System.IO.Path]::IsPathRooted($v)) { return '' }
+    if ($Look -ne '' -and -not (Inside ([System.IO.Path]::GetFullPath($v)) $Look)) { return '' }
+  } catch { return '' }
+  return $v
+}
+
 function Add-Game([string]$path, [string]$how) {
-  if (-not [System.IO.Directory]::Exists((Join $path 'WTF\Account'))) { return }
-  foreach ($g in $script:Games) { if ($g.path -ieq $path) { return } }
+  if (-not [System.IO.Directory]::Exists((Find-Parts $path 'WTF', 'Account'))) { return }
+  foreach ($g in $script:Games) { if (Same-Path $g.path $path) { return } }
   $script:Games += @{ path = $path; how = $how }
 }
 
@@ -189,20 +305,20 @@ function Add-Game([string]$path, [string]$how) {
 # Warcraft" folder right beside any of these. The game keeps each of its versions in a folder of its own, such
 # as _forever_, inside the World of Warcraft folder.
 function Add-GamesNear([string]$path, [string]$how) {
-  try { $at = [System.IO.Path]::GetFullPath($path).TrimEnd('\') } catch { return }
-  if ($at -match '^[A-Za-z]:$') { $at += '\' }
+  try { $at = Trim-Dir ([System.IO.Path]::GetFullPath($path)) } catch { return }
+  if ($Look -ne '' -and -not (Inside $at $Look)) { return }   # a test never looks at a folder outside its made-up PC
   for ($i = 0; $i -lt 40 -and $at; $i++) {
-    foreach ($root in @($at, (Join $at 'World of Warcraft'))) {
+    foreach ($root in @($at, (Find-Part $at 'World of Warcraft'))) {
       Add-Game $root $how
-      try { $inside = [System.IO.Directory]::GetDirectories($root, '_*_') } catch { $inside = @() }
+      try { $inside = Dirs-In $root '_*_' } catch { $inside = @() }
       foreach ($d in $inside) { Add-Game $d $how }
     }
-    if ($Look -ne '' -and $at -ieq $Look) { break }
+    if ($Look -ne '' -and (Same-Path $at $Look)) { break }
     $at = [System.IO.Path]::GetDirectoryName($at)
   }
 }
 
-function Lines-Of([string]$path) { try { return @([System.IO.File]::ReadAllLines($path)) } catch { return @() } }
+function Lines-Of([string]$path) { try { return @([System.IO.File]::ReadAllLines($path, $Utf8)) } catch { return @() } }
 
 # The folders Windows has on record for the game: what its installer wrote, and Windows' list of programs.
 function Folders-FromWindows {
@@ -220,23 +336,44 @@ function Folders-FromWindows {
 }
 
 # The folders in Battle.net's own list of its games. It is no text file, but the folders stand in it as text.
+# Windows: the list is in ProgramData. A Mac: in /Users/Shared. Linux: inside each of Wine's folders, see below.
 function Folders-FromBattleNet {
-  $list = Join $env:ProgramData 'Battle.net\Agent\product.db'
-  if ($Look -ne '') { $list = Join $Look 'product.db' }
+  if ($OS -eq 'Linux') { return Folders-FromBattleNetInWine }
+  if ($OS -eq 'Mac') {
+    $list = Rooted '/Users/Shared/Battle.net/Agent/product.db'
+    $named = '/[^\x00-\x1f"<>|?*:\uFFFD]+'
+  } else {
+    $list = Join $env:ProgramData 'Battle.net\Agent\product.db'
+    if ($Look -ne '') { $list = Join $Look 'product.db' }
+    $named = '[A-Za-z]:[\\/][^\x00-\x1f"<>|?*:]+'
+  }
   try {
     if (-not [System.IO.File]::Exists($list)) { return @() }
     $text = Read-Shared $list
-    return @([regex]::Matches($text, '[A-Za-z]:[\\/][^\x00-\x1f"<>|?*:]+') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $found = @([regex]::Matches($text, $named) | ForEach-Object { $_.Value } | Select-Object -Unique)
+    if ($OS -eq 'Mac') { $found = @($found | ForEach-Object { Rooted $_ }) }
+    return $found
   } catch { return @() }
 }
 
+# Where a game that is running was started from. On Linux this is left out: there the game runs inside Wine, and
+# the program that the system shows is Wine's own, whose place says nothing about the game's.
 function Folders-FromRunningGame {
-  if ($Look -ne '') { return Lines-Of (Join $Look 'running.txt') }
-  return @(Get-Process -Name 'Wow*' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch { } } | Where-Object { $_ })
+  if ($OS -eq 'Linux') { return @() }
+  if ($Look -ne '') {
+    $lines = Lines-Of (Join $Look 'running.txt')
+    if ($OS -eq 'Mac') { $lines = @($lines | Where-Object { $_ } | ForEach-Object { Rooted $_ }) }
+    return $lines
+  }
+  $names = @('Wow*')
+  if ($OS -eq 'Mac') { $names = @('World of Warcraf*', 'Wow*') }   # a Mac may cut a program's name short
+  return @(Get-Process -Name $names -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch { } } | Where-Object { $_ })
 }
 
 # The usual places on every fixed drive. Only these folders are tried; no drive is searched.
 function Folders-Usual {
+  if ($OS -eq 'Mac') { return Folders-UsualOnMac }
+  if ($OS -eq 'Linux') { return Folders-UsualInWine }
   $drives = @()
   if ($Look -ne '') {
     try { $drives = @([System.IO.Directory]::GetDirectories((Join $Look 'drives'))) } catch { }
@@ -255,12 +392,82 @@ function Folders-Usual {
   return $out
 }
 
+# A Mac: the Applications folder, the player's own, and a few folders on every other disk (they all show up
+# under /Volumes). Only these folders are tried; no disk is searched.
+function Folders-UsualOnMac {
+  $tops = @((Rooted '/Applications'), (Join $HomeDir 'Applications'), (Join $HomeDir 'Games'), (Rooted '/Users/Shared'))
+  try {
+    foreach ($disk in (Dirs-In (Rooted '/Volumes'))) {
+      if (Same-Path (Trim-Dir (Real-Dir $disk)) (Trim-Dir (Rooted '/'))) { continue }   # the Mac's own disk has a name there too
+      foreach ($p in '', 'Applications', 'Games', 'Blizzard', 'Battle.net') { $tops += (Join $disk $p) }
+    }
+  } catch { }
+  $out = @()
+  foreach ($t in $tops) {
+    $f = Find-Part $t 'World of Warcraft'
+    if ([System.IO.Directory]::Exists($f)) { $out += $f }
+  }
+  return $out
+}
+
+# Linux: the game is a Windows program there, and lies inside a folder that Wine, or a program built on Wine, made
+# to play a Windows PC: "drive_c" in it is that PC's drive C. These are the places where such folders usually are:
+# plain Wine, Lutris, Steam's Proton and Bottles, the last two also as Flatpak. Nobody has seen them with this game
+# yet: they are a try before the question, no more.
+function Wine-Folders {
+  $out = @()
+  $given = Own-Env 'WINEPREFIX'
+  if ($given -ne '') { $out += $given }
+  $out += (Join $HomeDir '.wine')
+  $many = @((Join $HomeDir 'Games'),                                                   # Lutris
+    (Join $HomeDir '.local/share/bottles/bottles'),                                    # Bottles
+    (Join $HomeDir '.var/app/com.usebottles.bottles/data/bottles/bottles'))            #   ... as a Flatpak
+  foreach ($m in $many) { try { $out += @(Dirs-In $m) } catch { } }
+  $steam = '.steam/steam', '.steam/root', '.local/share/Steam',                        # Steam's Proton
+    '.var/app/com.valvesoftware.Steam/.local/share/Steam', '.var/app/com.valvesoftware.Steam/.steam/steam'   #   ... as a Flatpak
+  foreach ($s in $steam) {
+    try { foreach ($d in (Dirs-In (Join (Real-Dir (Join $HomeDir $s)) 'steamapps/compatdata'))) { $out += (Join $d 'pfx') } } catch { }
+  }
+  return @($out | ForEach-Object { Trim-Dir (Real-Dir $_) } | Select-Object -Unique | Where-Object { [System.IO.Directory]::Exists((Join $_ 'drive_c')) })
+}
+
+function Folders-UsualInWine {
+  $out = @()
+  foreach ($wine in (Wine-Folders)) {
+    foreach ($p in '', 'Program Files (x86)', 'Program Files', 'Games', 'Game', 'Blizzard', 'Blizzard Games', 'Battle.net') {
+      $f = Find-Parts (Join $wine 'drive_c') $p, 'World of Warcraft'
+      if ([System.IO.Directory]::Exists($f)) { $out += $f }
+    }
+  }
+  return $out
+}
+
+# Battle.net's list inside each of Wine's folders. It names the game's folder as Windows would (C:\Games\...), and
+# Wine keeps a signpost for each drive letter in "dosdevices".
+function Folders-FromBattleNetInWine {
+  $out = @()
+  foreach ($wine in (Wine-Folders)) {
+    try {
+      $list = Find-Parts (Join $wine 'drive_c') 'ProgramData', 'Battle.net', 'Agent', 'product.db'
+      if (-not [System.IO.File]::Exists($list)) { continue }
+      foreach ($m in [regex]::Matches((Read-Shared $list), '([A-Za-z]):[\\/]([^\x00-\x1f"<>|?*:]+)')) {
+        $letter = $m.Groups[1].Value.ToLowerInvariant()
+        $at = Real-Dir (Join $wine ('dosdevices/' + $letter + ':'))
+        if (-not [System.IO.Directory]::Exists($at)) { if ($letter -ne 'c') { continue }; $at = Join $wine 'drive_c' }
+        foreach ($part in $m.Groups[2].Value.Split([char[]]'\/')) { if ($part -ne '') { $at = Find-Part $at $part } }
+        $out += $at
+      }
+    } catch { }
+  }
+  return @($out | Select-Object -Unique)
+}
+
 function Find-Games([string]$remembered) {
   if ($Wow -ne '') { Add-GamesNear $Wow 'the folder given'; return }
   Add-GamesNear $PSScriptRoot 'near this program'
   if ($testing -and $Look -eq '') { return }   # a test that names no PC to look at never looks at the real one
   if ($remembered) { Add-GamesNear $remembered 'the folder used before' }
-  foreach ($f in (Folders-FromWindows)) { Add-GamesNear $f 'from Windows'' list of programs' }
+  if ($OS -eq 'Windows') { foreach ($f in (Folders-FromWindows)) { Add-GamesNear $f 'from Windows'' list of programs' } }
   foreach ($f in (Folders-FromBattleNet)) { Add-GamesNear $f 'from Battle.net''s list of games' }
   foreach ($f in (Folders-FromRunningGame)) { Add-GamesNear $f 'the game that is running' }
   foreach ($f in (Folders-Usual)) { Add-GamesNear $f 'a usual place for the game' }
@@ -270,8 +477,8 @@ function Find-Games([string]$remembered) {
 function Saves-In([string]$game) {
   $out = @()
   try {
-    foreach ($account in [System.IO.Directory]::GetDirectories((Join $game 'WTF\Account'))) {
-      $f = Join $account 'SavedVariables\JartinsLevelingGuide.lua'
+    foreach ($account in (Dirs-In (Find-Parts $game 'WTF', 'Account'))) {
+      $f = Find-Parts $account 'SavedVariables', 'JartinsLevelingGuide.lua'
       if ([System.IO.File]::Exists($f)) { $out += $f }
     }
   } catch { }
@@ -284,12 +491,54 @@ function All-Saves {
   return $out
 }
 
+# A folder as it arrives in a terminal window on a Mac or on Linux when it is dragged there or pasted: in quotes,
+# or with a backslash before each space and bracket, or as a "file://" address.
+function Typed-Folder([string]$t) {
+  if ($t -match '^file://[^/]*(/.*)$') { try { return [System.Uri]::UnescapeDataString($Matches[1]).Trim() } catch { return '' } }
+  $out = New-Object System.Text.StringBuilder
+  $quote = ''
+  for ($i = 0; $i -lt $t.Length; $i++) {
+    $c = [string]$t[$i]
+    if ($quote -eq "'") { if ($c -eq "'") { $quote = '' } else { [void]$out.Append($c) } }
+    elseif ($c -eq '\' -and $i + 1 -lt $t.Length -and ($quote -eq '' -or '"\$`'.Contains([string]$t[$i + 1]))) { $i++; [void]$out.Append($t[$i]) }
+    elseif ($quote -eq '"') { if ($c -eq '"') { $quote = '' } else { [void]$out.Append($c) } }
+    elseif ($c -eq "'" -or $c -eq '"') { $quote = $c }
+    else { [void]$out.Append($c) }
+  }
+  return $out.ToString().Trim()
+}
+
+# What was typed on a Mac or on Linux, as the folder it names: taken as it stands when that is a folder or a file,
+# and else read as a terminal hands a folder over. '' when it is no whole folder name either way.
+function Typed-Path([string]$typed) {
+  $last = ''
+  foreach ($t in @($typed, (Typed-Folder $typed))) {
+    $p = ''
+    if ($t -eq '~' -or $t.StartsWith('~/')) { $p = Join $HomeDir $t.Substring(1).TrimStart('/') }   # "~" is the home folder
+    elseif ($t.StartsWith('/')) { $p = Rooted $t }
+    if ($p -eq '') { continue }
+    if ([System.IO.Directory]::Exists($p) -or [System.IO.File]::Exists($p)) { return $p }
+    $last = $p
+  }
+  return $last
+}
+
 # Asks for the folder until the guide's saved file is found there; an empty answer or a third miss ends it. The
 # folder is remembered when the game is in it, also when the guide has not saved anything there yet.
 function Ask-Folder($state) {
   Say ''
-  Say 'Where is World of Warcraft on this PC? Type or paste the folder, or drag the folder into this window,'
-  Say 'then press Enter. To find it: in Battle.net click the gear beside the Play button, then Show in Explorer.'
+  if ($OS -eq 'Mac') {
+    Say 'Where is World of Warcraft on this Mac? Type or paste the folder, or drag the folder from the Finder into this'
+    Say 'window, then press Enter. To find it: in Battle.net click the gear beside the Play button and let it show the'
+    Say 'game in the Finder.'
+  } elseif ($OS -eq 'Linux') {
+    Say 'Where is World of Warcraft on this computer? Type or paste the folder, or drag the folder into this window,'
+    Say 'then press Enter. It lies inside the folder that Wine, Lutris, Steam or Bottles made for the game: look there'
+    Say 'for drive_c, then Program Files (x86), then World of Warcraft.'
+  } else {
+    Say 'Where is World of Warcraft on this PC? Type or paste the folder, or drag the folder into this window,'
+    Say 'then press Enter. To find it: in Battle.net click the gear beside the Play button, then Show in Explorer.'
+  }
   Say 'To stop, press Enter without typing anything.'
   for ($try = 0; $try -lt 3; $try++) {
     if ($Typed -ne '' -or $Answer -ne '') {   # a test: never wait at a prompt
@@ -299,11 +548,20 @@ function Ask-Folder($state) {
       $t = '' + (Read-Host 'Folder')   # (nothing at all when the window's input is closed)
     }
     $t = $t.Trim()
-    if ($t -match '^"(.*)"$' -or $t -match "^'(.*)'$") { $t = $Matches[1].Trim() }   # a dragged folder comes in quotes
-    if ($t -eq '') { return }
-    if ($t -notmatch '^([A-Za-z]:|\\\\)') {
-      Say 'That is not a whole folder name. It starts with a drive, such as D:\Games\World of Warcraft.'
-      continue
+    if ($OS -eq 'Windows') {
+      if ($t -match '^"(.*)"$' -or $t -match "^'(.*)'$") { $t = $Matches[1].Trim() }   # a dragged folder comes in quotes
+      if ($t -eq '') { return }
+      if ($t -notmatch '^([A-Za-z]:|\\\\)') {
+        Say 'That is not a whole folder name. It starts with a drive, such as D:\Games\World of Warcraft.'
+        continue
+      }
+    } else {
+      if ($t -eq '') { return }
+      $t = Typed-Path $t
+      if ($t -eq '') {
+        Say ('That is not a whole folder name. It starts with /, such as ' + @{ Mac = '/Applications/World of Warcraft'; Linux = '/home/you/Games/world-of-warcraft' }[$OS] + '.')
+        continue
+      }
     }
     $before = @(All-Saves).Count
     $known = $script:Games
@@ -318,7 +576,7 @@ function Ask-Folder($state) {
     $state['folder'] = $t
     Write-State $statePath $state
     if (@(All-Saves).Count -gt $before) {
-      Say 'Found it. This program remembers the folder (on this PC only; it is never sent).'
+      Say ('Found it. This program remembers the folder (on ' + $ThisPC + ' only; it is never sent).')
       Say ''
       return
     }
@@ -879,7 +1137,7 @@ function Find-Logs($state) {
   $found = @{}
   $script:LogsSeen = 0; $script:LogsUnknown = 0; $script:LogsPlain = 0
   foreach ($game in $script:Games) {
-    try { $files = [System.IO.Directory]::GetFiles((Join $game.path 'Logs'), 'WoWCombatLog*.txt') } catch { continue }
+    try { $files = Files-In (Find-Part $game.path 'Logs') 'WoWCombatLog*.txt' } catch { continue }
     foreach ($path in $files) {
       try {
         $i = New-Object System.IO.FileInfo($path)
@@ -980,7 +1238,7 @@ function Show-Numbers($codes) {
   [void]$L.Add(''); [void]$L.Add('The same, letter for letter as it was sent:')
   foreach ($code in $codes) { [void]$L.Add($code) }
   foreach ($dir in @($PSScriptRoot, [System.IO.Path]::GetDirectoryName($statePath))) {
-    try { [System.IO.File]::WriteAllLines((Join $dir $NumbersName), [string[]]$L); return (Join $dir $NumbersName) } catch { }
+    try { [System.IO.File]::WriteAllLines((Join $dir $NumbersName), [string[]]$L, $Utf8); return (Join $dir $NumbersName) } catch { }
   }
   return ''
 }
@@ -990,22 +1248,24 @@ function Tell-Numbers {
   Say 'One more thing you can help with, if you like. The guide''s author also works out which talents and gear are'
   Say 'worth it, and that needs real fights.'
   Say 'Numbers from your combat log: damage, hits, misses, by spell and creature. No names.'
-  Say 'They are counted on this PC. The log itself is never sent, nor any line of it. With the numbers go the day, the'
+  Say ('They are counted on ' + $ThisPC + '. The log itself is never sent, nor any line of it. With the numbers go the day, the')
   Say 'number of the dungeon or continent, and your class; other players of your group count only as one sum for each'
   Say 'class. They go to the same form as the quest data, so count them as public. Afterwards you find all that was'
   Say ('sent in "' + $NumbersName + '".')
 }
 
-# Asks once. Enter alone is a no. "Automatic sending on or off" asks again.
+# Asks once. Enter alone is a no. "Automatic sending on or off" asks again (on a Mac and on Linux: -Setup).
 function Ask-Numbers($state) {
   Tell-Numbers
+  $again = '"Automatic sending on or off"'
+  if ($OS -ne 'Windows') { $again = 'Starting this program with -Setup behind its name (README.txt says how)' }
   if (Ask 'Send numbers from your combat log too?' 'n') {
     $state['combat'] = '1'
-    Say 'Yes: numbers from your combat log are sent too. "Automatic sending on or off" stops that again.'
+    Say ('Yes: numbers from your combat log are sent too. ' + $again + ' stops that again.')
   } elseif (-not $script:NoAnswer) {
     $state['combat'] = '0'
     foreach ($k in (Waiting-Records $state)) { $state.Remove($k) }
-    Say 'No numbers from your combat log are sent. "Automatic sending on or off" asks again, should you change your mind.'
+    Say ('No numbers from your combat log are sent. ' + $again + ' asks again, should you change your mind.')
   }
 }
 
@@ -1088,7 +1348,7 @@ function Send-Code([string]$url, [string]$field, [string]$code) {
     elseif ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
     if ($status -eq 0) {
       $script:WhyKept = 'the form could not be reached'
-      $script:Why = 'the form could not be reached, is the internet working? Windows says: ' + $_.Exception.Message
+      $script:Why = 'the form could not be reached, is the internet working? ' + $Says + $_.Exception.Message
       return $false
     }
   }
@@ -1193,7 +1453,7 @@ function Ask-AutoStart($state) {
   Say ''
   Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
   Say 'Windows on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
-  Say 'sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "Windows PowerShell".'
+  Say ('sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "' + $ShellName + '".')
   Say '"Automatic sending on or off" in this folder ends it at once.'
   if (Ask 'Send new data by itself after you play?') {
     Choose-Home $state
@@ -1241,15 +1501,25 @@ function Watch-Bell {   # what "end now" is said with
 # What the running one wrote about itself, or $null when none is running.
 function Read-Watch {
   $path = Watch-Path
-  if (-not [System.IO.File]::Exists($path)) { return $null }
-  try {   # nobody holds it: left over from a PC that went off
-    (New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Close()
-    [System.IO.File]::Delete($path)
-    return $null
-  } catch { }
-  $w = @{}
-  try { foreach ($line in (Read-Shared $path).Split("`n")) { $i = $line.IndexOf('='); if ($i -gt 0) { $w[$line.Substring(0, $i)] = $line.Substring($i + 1).Trim() } } } catch { }
-  return $w
+  for ($try = 0; ; $try++) {
+    if (-not [System.IO.File]::Exists($path)) { return $null }
+    try {   # nobody holds it: left over from a PC that went off
+      (New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)).Close()
+      [System.IO.File]::Delete($path)
+      return $null
+    } catch { }
+    $w = @{}
+    try {   # of a word that stands in it twice the first counts: behind the text there can be the rest of a longer, older one
+      foreach ($line in (Read-Shared $path).Split("`n")) {
+        $i = $line.IndexOf('=')
+        if ($i -gt 0 -and -not $w.ContainsKey($line.Substring(0, $i))) { $w[$line.Substring(0, $i)] = $line.Substring($i + 1).Trim() }
+      }
+    } catch { }
+    # Somebody holds the file and nothing is in it yet: the one that holds it has just begun, and is about to write.
+    # So it is looked at again for a moment before that is taken for all there is to know.
+    if ($w['pid'] -or $try -ge 10) { return $w }
+    Start-Sleep -Milliseconds 150
+  }
 }
 
 function Quoted([string]$text) { return '"' + $text.TrimEnd('\') + '"' }
@@ -1265,7 +1535,12 @@ function Own-Arguments([string]$dir, [string]$rest) {
   return $a
 }
 
-function Own-PowerShell { return (Join $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') }
+# The PowerShell that runs the part that stays and its sends: Windows' own, as the two .cmd files use it. Only
+# when somebody has started this script in PowerShell 7 instead, it is that one.
+function Own-PowerShell {
+  if ($PSVersionTable.PSEdition -eq 'Core') { try { return [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName } catch { } }
+  return (Join $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+}
 
 function Launch-Watch([string]$dir) {
   Start-Process -FilePath (Own-PowerShell) -ArgumentList (Own-Arguments $dir '-Watch') -WindowStyle Hidden -WorkingDirectory $env:SystemRoot
@@ -1275,7 +1550,8 @@ function Launch-Watch([string]$dir) {
 function Start-Watch([string]$dir) {
   if ($testing -and $Pace -eq '') { return $false }   # a test that did not ask for it gets none
   try { Launch-Watch $dir } catch { $script:Why = 'Windows says: ' + $_.Exception.Message; return $false }
-  for ($i = 0; $i -lt 80; $i++) {
+  $clock = [System.Diagnostics.Stopwatch]::StartNew()
+  for ($i = 0; $i -lt 80 -and $clock.Elapsed.TotalSeconds -lt 40; $i++) {
     Start-Sleep -Milliseconds 250
     $w = Read-Watch
     if ($w -and $w['looked']) { return $true }
@@ -1288,7 +1564,8 @@ function Start-Watch([string]$dir) {
 function Stop-Watch {
   if (-not (Read-Watch)) { return $true }
   try { $bell = [System.Threading.EventWaitHandle]::OpenExisting((Watch-Bell)); $bell.Set() | Out-Null; $bell.Close() } catch { }
-  for ($i = 0; $i -lt 80; $i++) {
+  $clock = [System.Diagnostics.Stopwatch]::StartNew()
+  for ($i = 0; $i -lt 80 -and $clock.Elapsed.TotalSeconds -lt 40; $i++) {
     if (-not (Read-Watch)) { return $true }
     Start-Sleep -Milliseconds 250
   }
@@ -1332,6 +1609,7 @@ function Run-Watch {
   $mine = File-Sign $program
   $network = On-Network $PSScriptRoot
   $since = Get-Now
+  Write-Watch $file @{ since = $since; says = 'it has just started' }   # at once: whoever reads the file finds who holds it
   $searched = 0; $next = 0; $fails = 0; $gone = 0; $off = 0; $other = ''; $troubles = 0; $fresh = $true; $again = $false
   $seen = ''; $still = $since
   while ($true) {
@@ -1399,12 +1677,17 @@ function Run-Watch {
   if ($again) { Launch-Watch $PSScriptRoot }
 }
 
+# The new text is written over the old one, and only then the file is cut to the new text's length. (Until 1.2.1
+# the file was emptied first: whoever read it between the two steps found nothing in it, and took that for
+# "nothing is running".)
 function Write-Watch($file, $w) {
   $text = 'version=' + $Version + "`r`ndir=" + $PSScriptRoot + "`r`npid=" + $PID + "`r`n"
   foreach ($k in ($w.Keys | Sort-Object)) { $text += $k + '=' + $w[$k] + "`r`n" }
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
-  $file.SetLength(0)
+  $file.Position = 0
   $file.Write($bytes, 0, $bytes.Length)
+  $file.Flush()
+  $file.SetLength($bytes.Length)
   $file.Flush()
 }
 
@@ -1417,7 +1700,7 @@ function On-Network([string]$dir) {
 function Local-Dir { return (Join ([System.IO.Path]::GetDirectoryName($statePath)) 'Uploader') }
 
 function Version-In([string]$dir) {   # the version of the program in a folder, $null when none is there
-  try { return [version][regex]::Match([System.IO.File]::ReadAllText((Join $dir 'upload.ps1')), "(?m)^\`$Version = '(\d+\.\d+\.\d+)'").Groups[1].Value } catch { return $null }
+  try { return [version][regex]::Match([System.IO.File]::ReadAllText((Join $dir 'upload.ps1'), $Utf8), "(?m)^\`$Version = '(\d+\.\d+\.\d+)'").Groups[1].Value } catch { return $null }
 }
 
 # Sets $script:Base, the folder automatic sending starts from: this one, or, when this one is on the network and the
@@ -1464,7 +1747,7 @@ function Tell-Watch($state) {
   }
   if ($w) {
     Say ('Automatic sending is running in the background, since ' + (When ([double]('0' + $w['since']))) + '.')
-    Say ('It last looked at ' + (When ([double]('0' + $w['looked']))) + ': ' + $w['says'] + '.')
+    if ($w['looked']) { Say ('It last looked at ' + (When ([double]('0' + $w['looked']))) + ': ' + $w['says'] + '.') }   # (one that has just started has not looked yet)
     Say ''
     $state['watched'] = '1'
     return
@@ -1486,9 +1769,22 @@ Say ("Jartin's Leveling Guide: send my data, version " + $Version)
 Say ''
 
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
-  Say 'Windows does not let this program work on this PC: a security setting (Smart App Control, or a rule set by'
-  Say 'whoever looks after the PC) holds scripts back. Nothing was sent. You can hand your data over yourself:'
+  if ($OS -eq 'Windows') {
+    Say 'Windows does not let this program work on this PC: a security setting (Smart App Control, or a rule set by'
+    Say 'whoever looks after the PC) holds scripts back. Nothing was sent. You can hand your data over yourself:'
+  } else {
+    Say ('A security setting on ' + $ThisPC + ' holds scripts back, so this program cannot work here.')
+    Say 'Nothing was sent. You can hand your data over yourself:'
+  }
   Say 'type /jlg export in game, copy the code and paste it at forms.gle/oQCDgwnpdmfdC45J9'
+  exit 2
+}
+if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -lt 7) {
+  Say ('This program needs PowerShell 7. The one that started it is PowerShell ' + $PSVersionTable.PSVersion + ', which is too old. Nothing was sent.')
+  exit 2
+}
+if ($System -ne '' -and $OS -cne $System) {
+  Say '-System is for the tests only: it names Mac or Linux, and needs -Look.'
   exit 2
 }
 
@@ -1498,16 +1794,61 @@ try {
   [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
   [System.Net.ServicePointManager]::Expect100Continue = $false
 } catch { }
+# Every file this program reads or writes is text in UTF-8, said so each time: left to themselves the two
+# PowerShells do not agree. (Without the mark some programs put in front of it.)
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+# PowerShell 7 reports to Microsoft that it was started, and looks for a newer version of itself, unless it is
+# told not to. The start files for a Mac and for Linux tell it so; this is for whatever this script starts itself.
+if ($PSVersionTable.PSEdition -eq 'Core') { $env:POWERSHELL_TELEMETRY_OPTOUT = '1'; $env:POWERSHELL_UPDATECHECK = 'Off' }
 
 $testing = ($Endpoint -ne '' -or $Pace -ne '' -or $Look -ne '')
-if ($testing -and ($State -eq '' -or $StartupDir -eq '')) {
+# (a made-up Mac or Linux has its own home folder, so its notes have a place of their own even when none is named)
+if ($testing -and $OS -eq 'Windows' -and ($State -eq '' -or $StartupDir -eq '')) {
   Say 'A test has to name its own -State and -StartupDir.'
   exit 2
 }
-if ($Look -ne '') { $Look = [System.IO.Path]::GetFullPath($Look).TrimEnd('\') }
+if ($testing -and $OS -ne 'Windows' -and $State -eq '' -and $Look -eq '') {
+  Say 'A test has to name its own -State, or a made-up PC with -Look.'
+  exit 2
+}
+if ($Look -ne '') { $Look = Trim-Dir ([System.IO.Path]::GetFullPath($Look)) }
+
+# The player's own folder on a Mac and on Linux ("home" in a test's made-up PC).
+$HomeDir = ''
+if ($OS -ne 'Windows') {
+  if ($Look -ne '') { $HomeDir = Join $Look 'home' }
+  else {
+    $HomeDir = [string]$env:HOME
+    if ($HomeDir -eq '') { $HomeDir = [string][Environment]::GetFolderPath('UserProfile') }
+    if ($HomeDir -eq '') {
+      Say 'This program cannot tell which folder is your own (HOME is not set), so it has no place for its notes. Nothing was sent.'
+      exit 2
+    }
+  }
+}
+
+# Where this program keeps its own notes. Windows: as ever. A Mac: in the Library of the player's own folder.
+# Linux: where the XDG rules put a program's own data, $XDG_DATA_HOME, which is .local/share in the player's own
+# folder unless it is set to something else.
 $statePath = $State
-if ($statePath -eq '') { $statePath = Join $env:LOCALAPPDATA 'JartinsLevelingGuide\uploader.txt' }
+if ($statePath -eq '') {
+  if ($OS -eq 'Windows') { $statePath = Join $env:LOCALAPPDATA 'JartinsLevelingGuide\uploader.txt' }
+  elseif ($OS -eq 'Mac') { $statePath = Join $HomeDir 'Library/Application Support/JartinsLevelingGuide/uploader.txt' }
+  else {
+    $data = Own-Env 'XDG_DATA_HOME'
+    if ($data -eq '') { $data = Join $HomeDir '.local/share' }
+    $statePath = Join $data 'JartinsLevelingGuide/uploader.txt'
+  }
+  if (-not $OnWindows) { $statePath = [System.IO.Path]::GetFullPath($statePath) }
+}
 $runsPath = Join ([System.IO.Path]::GetDirectoryName($statePath)) 'uploader-runs.txt'
+
+# On a Mac and on Linux the folder with the notes is the player's alone: nobody else on the computer may look into it.
+function Keep-Private([string]$dir) {
+  if ($OnWindows) { return }   # there it lies in the player's own AppData, which Windows keeps from others
+  try { [System.IO.File]::SetUnixFileMode($dir, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }   # PowerShell 7.3 and later
+  catch { try { & chmod 700 $dir 2>$null } catch { } }
+}
 
 trap {
   Say ('Something went wrong that this program did not expect: ' + $_.Exception.Message)
@@ -1516,11 +1857,16 @@ trap {
   Finish 1 'FAILED' 'The program stopped at an error it did not expect.'
 }
 
+if (-not $CanAuto -and ($Auto -or $Watch -or $Watched)) {   # nothing of it can be reached there, whatever starts this
+  Write-Host $AutoLater
+  exit 2
+}
 if ($Watch) { Run-Watch; exit 0 }
 
 # one run at a time, so that a run by hand and an automatic one never send the same data twice
 try {
   [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($statePath)) | Out-Null
+  Keep-Private ([System.IO.Path]::GetDirectoryName($statePath))
   for ($try = 0; ; $try++) {
     try {
       $script:Lock = New-Object System.IO.FileStream(($statePath + '.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
@@ -1530,7 +1876,8 @@ try {
   }
 } catch {
   if ([System.IO.File]::Exists($statePath + '.lock')) {
-    Say 'This program is already running, perhaps sending by itself just now. Wait a minute, then run it again.'
+    if ($CanAuto) { Say 'This program is already running, perhaps sending by itself just now. Wait a minute, then run it again.' }
+    else { Say 'This program is already running. Wait a minute, then run it again.' }
     Finish 2 '' ''
   }
   Say ('This program cannot keep its small file (' + $_.Exception.Message + '), so it cannot remember what it sends.')
@@ -1544,22 +1891,26 @@ if ($Auto -and -not $Watched -and $st['auto'] -eq '1' -and ((Read-Watch) -or (St
 }
 
 if ($Setup) {
-  if ($st['auto'] -eq '1' -and (Read-Watch)) { Say 'Automatic sending is on, and running in the background.' }
-  Ask-AutoStart $st
+  if ($CanAuto) {
+    if ($st['auto'] -eq '1' -and (Read-Watch)) { Say 'Automatic sending is on, and running in the background.' }
+    Ask-AutoStart $st
+  } else { Say $AutoLater }
   Ask-Numbers $st
   Write-State $statePath $st
   Finish 0 '' ''
 }
 
 $lastSent = Last-Sent $st
-if ($lastSent -gt 0) { Say ('Last time data was sent from this PC: ' + (When $lastSent) + '.') }
+if ($lastSent -gt 0) { Say ('Last time data was sent from ' + $ThisPC + ': ' + (When $lastSent) + '.') }
 $lastAuto = @(Read-Runs | Where-Object { $_ -like '* | by itself | *' } | Select-Object -Last 1)
 if ($lastAuto.Count -gt 0 -and $lastAuto[0] -like '* | FAILED | *') {
   $p = $lastAuto[0] -split ' \| ', 4
   Say ('The last automatic run (' + $p[0] + ') did not work. ' + $p[3])
 }
-Repair-AutoStart $st
-if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
+if ($CanAuto) {
+  Repair-AutoStart $st
+  if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
+}
 
 $url = $Endpoint
 if ($url -eq '') { $url = $FormUrl }
@@ -1654,12 +2005,13 @@ foreach ($s in $found) {
 if ($todo.Count -eq 0) {
   if ($waiting -eq 0) { $st['saves.done'] = $savedSign }
   $combat = Do-Combat $st
-  if ($null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
+  if ($CanAuto -and $null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
   Write-State $statePath $st
   if ($combat -eq 'FAILED') { Finish 1 'FAILED' ('The combat numbers were not sent: ' + $script:CombatWhy + '.') }
   if ($combat -eq 'sent') { Finish 0 'sent' ('Combat numbers, ' + $script:CombatWhy + '.') }
   if ($waiting -gt 0) { Finish 0 'waited' 'The last send was a moment ago.' }
   Say 'Nothing to do now. Play with the guide on, log out, and run this again.'
+  if (-not $CanAuto) { Say $AutoLater }
   Finish 0 'nothing new' 'Everything had been sent before.'
 }
 
@@ -1725,7 +2077,8 @@ if ($failed) {
 }
 if ($waiting -eq 0) { $st['saves.done'] = $savedSign; Write-State $statePath $st }
 $combat = Do-Combat $st
-if ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
+if (-not $CanAuto) { Say 'Nothing more to do. Run this again after you have played.'; Say $AutoLater }
+elseif ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
 elseif ($st['auto'] -eq '1') { Say 'Nothing more to do: automatic sending is on, so this also happens by itself after you play.' }
 else { Say 'Nothing more to do. Run this again after you have played.' }
 if ($combat -eq 'FAILED') { Finish 1 'FAILED' ([string]$sentParts + ' part(s) sent, but not the combat numbers: ' + $script:CombatWhy + '.') }
