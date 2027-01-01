@@ -2000,6 +2000,20 @@ def check_switch(r):
     assert not os.path.exists(p.state), "a run that was refused wrote its notes"
 
 
+def found_once(r, p, what):
+    """A game that the computer has under more than one name (a link leads to it): it is read once, named once and
+    sent once. What is looked for is what the program itself writes: its line for each saved file it found, its
+    sentence for a second find of one install, and what reached the form. Not a word, which another sentence of the
+    window may hold as well ("again" stands in the question about automatic sending since 1.4.0)."""
+    code, out, reqs = p.run("-Answer", "y")
+    lines = out.splitlines()
+    named = [l for l in lines if l.startswith("Saved file of the guide")]
+    twice = [l for l in lines if "The same install" in l]
+    assert code == 0 and len(named) == 1 and not twice and answers(reqs) == r.one, \
+        ("%s: ended with %d; the saved file was named %d time(s) (once is right), a second find of the same install was spoken of %d time(s) "
+         "(never is right), and %d request(s) reached the form (one is right, with the one code)\n%s" % (what, code, len(named), len(twice), len(reqs), out))
+
+
 def check_mac(r):
     """A Mac's rules: where the game is looked for, what is asked, where the notes go."""
     rules, pid, digest, one, ok = "Mac", r.pid, r.digest, r.one, r.ok
@@ -2041,8 +2055,7 @@ def check_mac(r):
         p.game(GAME[rules], pid, digest, one)
         os.makedirs(p.at("Volumes"))
         os.symlink(p.top, p.at("Volumes/Macintosh HD"))
-        out = ok(p, "the Mac's own disk among the other disks", "-Answer", "y")
-        assert out.count("Saved file of the guide") == 1 and "again" not in out, out
+        found_once(r, p, "the Mac's own disk among the other disks")
     check_asking(r, rules, odd, "Where is World of Warcraft on this Mac?", "Finder")
     check_not_possible(r, rules)
     check_letters(r, rules)
@@ -2092,8 +2105,7 @@ def check_linux(r):
         os.makedirs(p.at("home/.steam"))
         os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/steam"))
         os.symlink(p.at("home/.local/share/Steam"), p.at("home/.steam/root"))
-        out = ok(p, "Steam's folder under three names", "-Answer", "y")
-        assert out.count("Saved file of the guide") == 1 and "again" not in out, out
+        found_once(r, p, "Steam's folder under three names")
     # the folder WINEPREFIX names
     p = r.pc(rules)
     p.game("home/somewhere else/my prefix/drive_c/Program Files/World of Warcraft/_forever_", pid, digest, one)
