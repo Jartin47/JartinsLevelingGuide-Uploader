@@ -111,7 +111,9 @@ what to delete by hand if the folder went first.
 - The program sends nothing new of its own: not which system you use, and not which PowerShell. What the guide
   records is the guide's matter, and from its version 2.28.5 on its code holds three more things: the innkeepers
   you talked to, the spot where a quest was picked up when the game names no giver, and up to five spots of an
-  objective that is done over a whole area. `README.txt` names them under "What is sent".
+  objective that is done over a whole area. `README.txt` names them under "What is sent", and what the program
+  says before its question "Send it?" now names the innkeepers and the pickup spot too. Whoever said yes to
+  sending before is not asked again.
 
 ## What is new in 1.2.1
 - Fixed, for players who send combat numbers and play past midnight: 1.2.0 counted the last fight before midnight for

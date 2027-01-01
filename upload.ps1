@@ -1963,8 +1963,9 @@ function Tell-Sending([string]$hostName) {
   if ($hostName -ne '') { $at = ' at ' + $hostName }
   Say 'This sends the data the guide collected to the guide''s author, to make the guide better for everyone:'
   Say 'quest givers, turn-in NPCs, quest levels, objective spots, flight masters and flight paths, docks, zone'
-  Say 'map placement and dungeon drops. Yours, and what other copies of the guide passed to yours in game,'
-  Say 'under random install ids. No character names, account names, chat, gear or passwords.'
+  Say 'map placement, dungeon drops, and with newer versions of the guide innkeepers and where you picked up a'
+  Say 'quest whose giver the game does not name. Yours, and what other copies of the guide passed to yours in'
+  Say 'game, under random install ids. No character names, account names, chat, gear or passwords.'
   Say ''
   Say ('It goes to a form' + $at + ' that the author owns. The answers are kept in a sheet that can be read')
   Say 'by anyone who has its address, so count the data as public. The site sees your internet address, as any'
