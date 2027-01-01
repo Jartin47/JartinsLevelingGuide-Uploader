@@ -1,5 +1,6 @@
 """What the tests of the uploader are built from: the PowerShell that runs the script, a web server on this
-computer that plays the form, and a made-up computer in a folder.
+computer that plays the form, and a made-up computer in a folder. A made-up Mac or Linux also has stand-ins for the
+system's own tools that automatic sending calls (tests/stand_ins.py).
 
 Nothing here reaches the internet: the copy of the script that is run has its own address blanked, and every run is
 given the local one. Nor does a test look at this computer's own game: every run names a made-up computer (-Look),
@@ -8,7 +9,9 @@ and the script looks at nothing outside that folder.
 The PowerShell is named from outside, by the environment variable JLG_POWERSHELL: a program's name or its whole path.
 Without it, it is Windows PowerShell ("powershell.exe") on Windows and PowerShell 7 ("pwsh") elsewhere.
 """
-import http.server, io, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, urllib.parse
+import http.server, io, json, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, urllib.parse
+
+import stand_ins
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)                     # the folder with upload.ps1: these tests lie in its "tests" folder
@@ -25,7 +28,7 @@ LNK = "Jartins Leveling Guide - send my data.lnk"
 # PowerShell 7 tells Microsoft that it was started, and looks for a newer version of itself, unless it is told not to.
 QUIET = {"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
 # Words that belong to Windows alone: on a Mac and on Linux the window never says them.
-WINDOWS_WORDS = ("Windows", "Task Manager", ".cmd", "this PC", "the PC", "Explorer", "Startup", "shortcut", "Automatic sending")
+WINDOWS_WORDS = ("Windows", "Task Manager", ".cmd", "this PC", "the PC", "Explorer", "Startup", "shortcut")
 # What a request must never say: which system it comes from, or which PowerShell.
 TELLTALE = ("windows", "win32", "win64", "wow64", "linux", "ubuntu", "darwin", "macos", "mac os", "macintosh", "powershell", "pwsh", "microsoft", ".net")
 
@@ -39,7 +42,7 @@ def powershell():
 def env(**more):
     """The environment of every program a test starts."""
     e = dict(os.environ, **QUIET)
-    for k in ("WINEPREFIX", "XDG_DATA_HOME", "JLG_LAUNCHER", "JLG_TEST_ROOT"):   # a test that wants one sets it itself
+    for k in ("WINEPREFIX", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "JLG_LAUNCHER", "JLG_TEST_ROOT"):   # a test that wants one sets it itself
         e.pop(k, None)
     e.update(more)
     return e
@@ -217,8 +220,10 @@ class MadeUpPC:
     programs would name (windows.txt, product.db, running.txt), each only when a test writes it. Its notes and its
     Startup folder are named to the script (state/, startup/).
     A Mac and Linux: the folder is the top of the disk ("/"), "home" in it is the player's own folder, and the program
-    lies in its Downloads. Where the notes go is left to the script, so every run shows that it finds the place."""
-    def __init__(self, top, url, rules="Windows", tool=None):
+    lies in its Downloads. Where the notes go is left to the script, so every run shows that it finds the place.
+    "tools" in it holds the stand-ins for the system's own tools (launchctl and id on a Mac, systemctl on Linux),
+    unless a test wants a system that has none (tools=False)."""
+    def __init__(self, top, url, rules="Windows", tool=None, tools=True):
         self.top, self.url, self.rules = top, url, rules
         self.windows = rules == "Windows"
         self.tool = tool_copy(SRC, self.at(tool or ("drives/C/Users/someone/Desktop/JartinsLevelingGuide-Uploader" if self.windows else
@@ -230,6 +235,20 @@ class MadeUpPC:
         self.more = {}   # what the environment of its runs has besides
         for d in (("drives/D", "startup", "temp") if self.windows else ("home", "temp")):
             os.makedirs(self.at(d), exist_ok=True)
+        # a Mac and Linux: the one file that starts automatic sending at sign-in, the link that switches it on (Linux),
+        # and the copy of the program in the Library (a Mac)
+        self.entry = {"Mac": self.at("home/Library/LaunchAgents/%s.plist" % stand_ins.LABEL), "Linux": self.at("home/.config/systemd/user/" + stand_ins.UNIT)}.get(rules)
+        self.link = self.at("home/.config/systemd/user/default.target.wants/" + stand_ins.UNIT)
+        self.copy = self.at(self.notes + "/Uploader")
+        if tools and not self.windows:
+            assert "'" not in top + sys.executable and "%" not in top + sys.executable, "the tests cannot write their stand-ins for this folder: " + top
+            for name in {"Mac": ("launchctl", "id"), "Linux": ("systemctl",)}[rules]:
+                mine = os.path.join(HERE, "stand_ins.py")
+                if WINDOWS:
+                    self.write("tools/%s.cmd" % name, '@"%s" -X utf8 "%s" %s "%s" %%*\r\n' % (sys.executable, mine, name, top))
+                else:
+                    self.write("tools/" + name, "#!/bin/sh\nexec '%s' '%s' %s '%s' \"$@\"\n" % (sys.executable, mine, name, top))
+                    os.chmod(self.at("tools/" + name), 0o755)
 
     def at(self, path):
         return os.path.join(self.top, *path.split("/"))
@@ -261,7 +280,7 @@ class MadeUpPC:
         return head + list(args) + (["-Endpoint", self.url, "-Field", FIELD] if address else []) + where + ["-Look", self.top]
 
     def env(self, launcher=False):   # a temporary folder of its own: the one the tests live in is temporary too
-        e = env(TEMP=self.at("temp"), TMP=self.at("temp"), **self.more)
+        e = env(TEMP=self.at("temp"), TMP=self.at("temp"), TMPDIR=self.at("temp"), **self.more)
         if launcher:
             if not self.real_launcher():
                 e["JLG_LAUNCHER"] = "1"   # what a start file tells the script
@@ -295,6 +314,25 @@ class MadeUpPC:
 
     def remember(self, **kw):
         self.write(self.notes + "/uploader.txt", "".join("%s=%s\r\n" % (k.replace("__", "."), v) for k, v in kw.items()))
+
+    def calls(self):
+        """What was asked of the system's tools so far, a list of words each: ["launchctl", "bootstrap", ...]."""
+        try:
+            return [json.loads(l) for l in io.open(self.at("tools.log"), encoding="utf-8").read().splitlines() if l]
+        except OSError:
+            return []
+
+    def system(self, what, *args):
+        """Asks the stand-ins themselves: "login" (a sign-in), "state" (what the system has running), or one of the
+        tools by its name."""
+        r = subprocess.run([sys.executable, os.path.join(HERE, "stand_ins.py"), what, self.top] + list(args), capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=300, env=self.env(), stdin=subprocess.DEVNULL)
+        assert r.returncode == 0 or what not in ("login", "state"), "the stand-in for the system (%s) failed:\n%s%s" % (what, r.stdout, r.stderr)
+        return json.loads(r.stdout) if what == "state" else r.returncode
+
+    def fail(self, *lines):
+        """Makes calls of the system's tools fail from now on: "<tool> <first words>|<exit status>|<what it writes>". None: all work again."""
+        self.write("tools/fail.txt", "".join(l + "\n" for l in lines))
 
     def shortcut(self):
         q = self.lnk.replace("'", "''")

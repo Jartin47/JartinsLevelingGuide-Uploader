@@ -3,8 +3,8 @@
     python tests/release_zip.py <folder to write it into> [commit]      (the commit: HEAD when none is named)
 
 The zip has to be made by git ("git archive"), not by a zip program on Windows: a Mac and Linux start "Send my
-data.command" and "Send my data.sh" only when they are marked as programs, and only git's zip carries that mark
-out of the repository. It also keeps every file's line ends byte for byte, as .gitattributes tells it.
+data.command", "Send my data.sh" and the two "Automatic sending on or off" files beside them only when they are
+marked as programs, and only git's zip carries that mark out of the repository. It also keeps every file's line ends byte for byte, as .gitattributes tells it.
 The zip is named JartinsLevelingGuide-Uploader-<version>.zip and holds one folder, JartinsLevelingGuide-Uploader.
 Nothing is published by this: it writes one file and says what is in it.
 """
@@ -12,7 +12,7 @@ import io, os, re, subprocess, sys, zipfile
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDER = "JartinsLevelingGuide-Uploader/"
-START_FILES = ("Send my data.command", "Send my data.sh")
+START_FILES = ("Send my data.command", "Send my data.sh", "Automatic sending on or off.command", "Automatic sending on or off.sh")
 FILES = ("Send my data.cmd", "Automatic sending on or off.cmd") + START_FILES + ("upload.ps1", "README.txt", "LICENSE")
 
 
@@ -38,7 +38,7 @@ def make(out, commit="HEAD"):
                 assert b"\r" not in text and info.create_system == 3 and program, f + " needs Unix line ends and the mark of a program"
             elif f != "LICENSE":
                 assert b"\n" not in text.replace(b"\r\n", b""), f + " needs Windows line ends"
-            lines.append("  %-34s %7d bytes, %s line ends%s" % (f, len(text), "Windows" if b"\r\n" in text else "Unix", ", marked as a program" if program else ""))
+            lines.append("  %-38s %7d bytes, %s line ends%s" % (f, len(text), "Windows" if b"\r\n" in text else "Unix", ", marked as a program" if program else ""))
         first = z.read(FOLDER + "README.txt").decode("ascii").splitlines()[0]
         assert first.endswith("version " + version), "README.txt names another version than upload.ps1: " + first
     io.open(path, "wb").write(data)

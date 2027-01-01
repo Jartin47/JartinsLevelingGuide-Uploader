@@ -1,14 +1,17 @@
-"""The tests of the start file for a Mac and for Linux: "Send my data.command" and "Send my data.sh", one file
-under two names.
+"""The tests of the start files for a Mac and for Linux: "Send my data.command" and "Send my data.sh", one file
+under two names; "Automatic sending on or off.command" and ".sh", one file under two names as well; and the one line
+the system runs at sign-in when automatic sending is on (upload.ps1 has it as $EntryLine).
 
-The file is run as it is, by every shell that is here (sh, and dash and bash where they are), with stand-ins in the
+Each is run as it is, by every shell that is here (sh, and dash and bash where they are), with stand-ins in the
 place of the programs it calls: "uname" says which system and chip this is, "curl" and "wget" hand over what the
 test put "on the internet", and "pwsh" is a few lines that note how they were started. So nothing is fetched from
 the internet here, and no PowerShell is needed. (tests/real_fetch.py does it for real, on GitHub's machines.)
 
 What has to hold: PowerShell 7 that is installed is used, wherever it is; nothing is fetched without a yes; what is
 fetched is checked against the fingerprint in the file before anything of it is unpacked or started; and nothing is
-ever written outside the folder the file lies in.
+ever written outside the folder the file lies in. "Automatic sending on or off" starts "Send my data" beside it with
+-Setup and does nothing else. The line starts PowerShell on the program, and takes its own file away when the
+program is gone.
 """
 import hashlib, io, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 
@@ -16,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
 WINDOWS = os.name == "nt"
 NAMES = ("Send my data.sh", "Send my data.command")
+SWITCH = ("Automatic sending on or off.sh", "Automatic sending on or off.command")
 VERSION = "7.7.1"
 # The fingerprints of Microsoft's four archives of PowerShell 7.7.1, from "hashes.sha256" among the files of its
 # release (github.com/PowerShell/PowerShell/releases/tag/v7.7.1). The start file has to carry the same four.
@@ -65,6 +69,8 @@ PWSH = """#!/bin/sh
   echo "telemetry=$POWERSHELL_TELEMETRY_OPTOUT"
   echo "update=$POWERSHELL_UPDATECHECK"
   echo "launcher=$JLG_LAUNCHER"
+  echo "told=$JLG_PWSH"
+  echo "self=$0"
   for a in "$@"; do echo "arg=$a"; done
   if [ "$2" = -File ] && [ -f "$3" ]; then sed -n 's/^# marker: /marker=/p' "$3"; fi
 } >> "$JLG_FAKE_LOG/pwsh.txt"
@@ -124,7 +130,7 @@ class Case:
     """A folder with the start file in it, and everything around it that a run could touch."""
     count = 0
 
-    def __init__(self, tmp, shell, machine=("Linux", "x86_64", ""), hashers=HASHERS, fetchers=("curl",), name=NAMES[0], ps1=True):
+    def __init__(self, tmp, shell, machine=("Linux", "x86_64", ""), hashers=HASHERS, fetchers=("curl",), name=NAMES[0], ps1=True, also=()):
         Case.count += 1
         self.top = os.path.join(tmp, "c%d" % Case.count)
         self.shell, self.machine, self.name = shell, machine, name
@@ -133,7 +139,7 @@ class Case:
         for d in ("bin", "farm", "root", "home", "log", "net", "elsewhere"):
             os.makedirs(os.path.join(self.top, d))
         os.makedirs(self.tool)
-        for n in NAMES:
+        for n in NAMES + tuple(also):
             shutil.copy2(os.path.join(SRC, n), os.path.join(self.tool, n))
         self.marker = "case %d" % Case.count
         if ps1:
@@ -219,6 +225,8 @@ def started(noted, c, which, *args):
     """The stand-in for PowerShell was started once, the right one, on this case's upload.ps1, quietly, with these arguments."""
     assert noted.count("which=" + which) == 1 and len([l for l in noted if l.startswith("which=")]) == 1, "PowerShell (%s) was not started once: %s" % (which, noted)
     assert "telemetry=1" in noted and "update=Off" in noted and "launcher=1" in noted, "PowerShell was not told to keep quiet: %s" % noted
+    told, own = [l[5:] for l in noted if l.startswith("told=")], [l[5:] for l in noted if l.startswith("self=")]
+    assert told == own and len(told) == 1 and told[0], "the start file did not say which PowerShell it started: %s, and it started %s" % (told, own)
     got = [l[4:] for l in noted if l.startswith("arg=")]
     assert got[:2] == ["-NoProfile", "-File"] and got[2].endswith("/upload.ps1") and got[3:] == list(args), "how PowerShell was started: %s" % got
     assert "marker=" + c.marker in noted, "PowerShell was not given the upload.ps1 beside the start file: %s" % noted
@@ -423,6 +431,122 @@ def check_shell(tmp, name, shell):
     return n[0]
 
 
+def check_switch_files(tmp, shell):
+    """ "Automatic sending on or off": it starts "Send my data" beside it with -Setup, and does nothing else."""
+    n = [0]
+
+    def case(**kw):
+        n[0] += 1
+        return Case(tmp, shell, also=SWITCH, **kw)
+
+    # 11. under each of its two names: PowerShell is started once, on the upload.ps1 beside it, with -Setup and nothing
+    #     else, whatever the file itself was given; its exit status is the file's; nothing is changed
+    for start in SWITCH:
+        c = case(name=start)
+        c.pwsh(c.at("bin"), "installed")
+        before = listing(c.tool), c.around()
+        code, out, noted = c.run()
+        assert code == 0 and "the stand-in for PowerShell ran" in out and "Fetch" not in out, "%s: %d %s" % (start, code, out)
+        started(noted, c, "installed", "-Setup")
+        code, out, noted = c.run("-Auto", "-Watch", "more words")
+        started(noted, c, "installed", "-Setup")
+        code, out, noted = c.run(JLG_FAKE_EXIT="3")
+        assert code == 3, "%s: the exit status of PowerShell is not the file's: %d" % (start, code)
+        assert (listing(c.tool), c.around()) == before, start + ": a plain start changed something"
+        code, out, noted = c.run(cwd=c.tool)   # ... and from its own folder
+        started(noted, c, "installed", "-Setup")
+    # 12. with only one of the two "Send my data" files beside it: that one is used
+    for only in NAMES:
+        c = case(name=SWITCH[0])
+        os.remove(os.path.join(c.tool, [x for x in NAMES if x != only][0]))
+        c.pwsh(c.at("bin"), "installed")
+        started(c.run()[2], c, "installed", "-Setup")
+    # 13. alone, as when it is started inside the zip: it says so, starts nothing and changes nothing
+    for ps1, starts in ((False, True), (True, False)):
+        c = case(name=SWITCH[0], ps1=ps1)
+        if not starts:
+            for x in NAMES:
+                os.remove(os.path.join(c.tool, x))
+        c.pwsh(c.at("bin"), "installed")
+        before = listing(c.tool), c.around()
+        code, out, noted = c.run()
+        assert code == 2 and not noted and "cannot work alone" in out and "Nothing was changed." in out, "the file alone: %d %s" % (code, out)
+        assert (listing(c.tool), c.around()) == before, "the file alone changed something"
+    # 14. no PowerShell here: "Send my data" asks whether to fetch it, as ever; a no changes nothing
+    c = case(name=SWITCH[0])
+    c.archive()
+    before = listing(c.tool), c.around()
+    code, out, noted = c.run(said="n\n")
+    assert code == 2 and not noted and not c.fetched() and "needs PowerShell 7" in out and "Nothing was fetched, and nothing was changed." in out, "no PowerShell: %d %s" % (code, out)
+    assert (listing(c.tool), c.around()) == before, "a no changed something"
+    if not WINDOWS:
+        # 15. as a double-click starts it: the file itself, by its first line; and in a window, which stays to be read
+        c = case(name=SWITCH[1])
+        c.pwsh(c.at("bin"), "installed")
+        code, out, noted = c.run(direct=True)
+        assert code == 0, "started by its first line: %d %s" % (code, out)
+        started(noted, c, "installed", "-Setup")
+        for machine, words in ((("Linux", "x86_64", ""), "Press Enter to end."), (("Darwin", "arm64", ""), "You can close this window now.")):
+            c = case(machine=machine, name=SWITCH[0])
+            c.pwsh(c.at("bin"), "installed")
+            out = in_a_window(c)
+            assert "the stand-in for PowerShell ran" in out and words in out, "in a window, %s:\n%s" % (machine[0], out)
+            c = case(machine=machine, name=SWITCH[0], ps1=False)
+            out = in_a_window(c)
+            assert "cannot work alone" in out and words in out, "alone in a window, %s:\n%s" % (machine[0], out)
+    return n[0]
+
+
+def check_line(tmp, shell):
+    """The one line the system runs at sign-in when automatic sending is on. Its words: the program, PowerShell, the
+    file that starts it, that file's link, and then what the part that stays is told."""
+    line = re.search(r"(?m)^\$EntryLine = '([^']+)'\r?$", io.open(os.path.join(SRC, "upload.ps1"), encoding="ascii", newline="").read()).group(1)
+    # (on Windows the test's own way into Git's shell eats a quote mark, so none is given there)
+    top = os.path.join(tmp, "the line & more (x)" if WINDOWS else "the line & 'more' (x)")
+    log = os.path.join(top, "log")
+    os.makedirs(log)
+    f, p = os.path.join(top, "the program", "upload.ps1"), os.path.join(top, "power shell", "pwsh")
+    a, b = os.path.join(top, "set up", "one.plist"), os.path.join(top, "set up", "wants", "two")
+
+    def lay():
+        script(f, "# marker: the line\n", 0o644)
+        script(p, PWSH.replace("WHICH", "the line's"))
+        script(a, "a\n", 0o644)
+        script(b, "b\n", 0o644)
+        if os.path.exists(os.path.join(log, "pwsh.txt")):
+            os.remove(os.path.join(log, "pwsh.txt"))
+
+    def run():
+        keep = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR")
+        e = {k: v for k, v in os.environ.items() if k.upper() in keep}   # the system starts it without a window's settings
+        e.update(PATH=os.path.dirname(tool("rm")) if WINDOWS else "/usr/bin:/bin", JLG_FAKE_LOG=unix(log), JLG_FAKE_EXIT="7")
+        words = ["-State", "some where/notes of mine.txt", "-Pace", "1,1,2,6,3"]
+        r = subprocess.run([shell, "-c", line, "sh", unix(f), unix(p), unix(a), unix(b)] + words, capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=300, env=e, cwd=top, stdin=subprocess.DEVNULL)
+        noted = io.open(os.path.join(log, "pwsh.txt"), encoding="utf-8").read().splitlines() if os.path.exists(os.path.join(log, "pwsh.txt")) else []
+        return r.returncode, (r.stdout or "") + (r.stderr or ""), noted, words
+
+    # the program is there: PowerShell is started on it with -Watch and what the line was given, told not to report to
+    # Microsoft, and not told that a start file started it; its exit status is the line's; nothing is taken away
+    lay()
+    code, out, noted, words = run()
+    got = [l[4:] for l in noted if l.startswith("arg=")]
+    assert code == 7 and got == ["-NoProfile", "-File", unix(f), "-Watch"] + words, "the line, with the program there: %d %s\n%s" % (code, got, out)
+    assert "telemetry=1" in noted and "update=Off" in noted and "launcher=" in noted and "marker=the line" in noted, "the line, what PowerShell was told: %s" % noted
+    assert os.path.exists(a) and os.path.exists(b), "the line took its file away although the program is there"
+    # the program is gone: the file that started the line goes, and its link; nothing is started
+    lay()
+    os.remove(f)
+    code, out, noted, words = run()
+    assert code == 0 and not noted and not os.path.exists(a) and not os.path.exists(b) and os.path.exists(p), "the line, with the program gone: %d %s %s" % (code, noted, out)
+    # only PowerShell is gone: nothing is started and nothing is taken away
+    lay()
+    os.remove(p)
+    code, out, noted, words = run()
+    assert code != 0 and not noted and os.path.exists(a) and os.path.exists(b), "the line, with PowerShell gone: %d %s %s" % (code, noted, out)
+    shutil.rmtree(top)
+
+
 def in_a_window(c):
     """Starts the file with a terminal as its input and output, presses Enter, and gives what the terminal showed."""
     import pty, select, time
@@ -466,6 +590,11 @@ def check():
     assert re.search(r"(?m)^PS_VERSION=%s$" % re.escape(VERSION), text), "the start file names another PowerShell than " + VERSION
     for word in ("sudo", "su -", "/etc/", "chown"):   # it asks for no password and changes nothing of the system
         assert word not in text, "the start file says %r" % word
+    switch = io.open(os.path.join(SRC, SWITCH[0]), "rb").read()
+    assert switch == io.open(os.path.join(SRC, SWITCH[1]), "rb").read(), "the two \"Automatic sending on or off\" files are not the same file"
+    assert b"\r" not in switch and switch.startswith(b"#!/bin/sh\n") and all(c < 128 for c in switch), "\"Automatic sending on or off\" needs Unix line ends, plain ASCII and #!/bin/sh as its first line"
+    for word in ("sudo", "su -", "/etc/", "chown", "curl", "wget", "rm "):   # it starts "Send my data" and does nothing else
+        assert word not in switch.decode("ascii"), "\"Automatic sending on or off\" says %r" % word
     found = shells()
     if not found:
         return "start file: its text checked; NOT RUN: no sh here (on Windows, Git's own is used)"
@@ -473,10 +602,17 @@ def check():
     try:
         counts = []
         for name, shell in found:
-            r = subprocess.run([shell, "-n", os.path.join(SRC, NAMES[0])], capture_output=True, text=True)
-            assert r.returncode == 0, "%s cannot read the start file:\n%s" % (name, r.stderr)
-            counts.append("%d folders with %s" % (check_shell(os.path.join(tmp, name), name, shell), name))
-        return "start file tests passed: %s (stand-ins for uname, curl, wget and PowerShell; nothing fetched)" % ", ".join(counts)
+            for file in (NAMES[0], SWITCH[0]):
+                r = subprocess.run([shell, "-n", os.path.join(SRC, file)], capture_output=True, text=True)
+                assert r.returncode == 0, "%s cannot read \"%s\":\n%s" % (name, file, r.stderr)
+            try:
+                folders = check_shell(os.path.join(tmp, name), name, shell) + check_switch_files(os.path.join(tmp, name), shell)
+                check_line(os.path.join(tmp, name), shell)
+            except AssertionError as e:   # said once more with where it was
+                raise AssertionError("FAILED in the part \"start\", with the shell %s (%s) on %s:\n%s" % (name, shell, sys.platform, e))
+            counts.append("%d folders with %s" % (folders, name))
+        return ("start file tests passed: %s (\"Send my data\", \"Automatic sending on or off\" and the line the system runs at sign-in; "
+                "stand-ins for uname, curl, wget and PowerShell; nothing fetched)" % ", ".join(counts))
     finally:
         for d, dirs, files in os.walk(tmp):   # (a folder a test shut may be left shut when it failed)
             try:
