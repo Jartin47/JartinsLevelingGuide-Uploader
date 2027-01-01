@@ -2423,9 +2423,21 @@ def check_own_places(r):
     """Windows: a run that carries a word of the tests and does not name both its own notes and its own Startup
     folder ends at once and has written nothing. So a test that forgot one of the two could not reach the uploader a
     player uses on this PC: not its notes and its copy of itself in %LOCALAPPDATA%\\JartinsLevelingGuide, and not its
-    shortcut in the Startup folder. (For these runs %LOCALAPPDATA% and %APPDATA% are made-up folders all the same,
-    and every run names -Look, so that even a run that got through would look for the game in the made-up PC
-    alone and write where the test can see it.)"""
+    shortcut in the Startup folder.
+
+    What is made-up for these runs, and what is not. %LOCALAPPDATA% and %APPDATA% are made-up folders, and every
+    run names -Look: so a run that got through would keep its notes and look for the game inside the made-up PC,
+    where this test sees it. The Startup folder is NOT made-up where a run names none: Windows gives its place
+    from its own record, whatever %APPDATA% says. There the program's own guard is all that stands before the
+    real folder. So:
+    - check_reach comes first, and not one program is started when it fails: it holds the guard to its words and
+      to its place in the program, before the notes and the Startup folder are chosen;
+    - the runs that name no Startup folder are only such as never touch the shortcut even without the guard, with
+      the empty notes they find: a run by hand that is given no answer, the run at sign-in (-Auto), and the part
+      that stays (-Watch). "Automatic sending on or off" (-Setup) is left out of them: its yes would make the
+      shortcut and its no, or no answer, would delete it. It is run where the Startup folder is named and the
+      notes are not: there all it could reach is made-up."""
+    check_reach()
     p = r.pc("Windows")
     p.game(GAME["Windows"], r.pid, r.digest, r.one)   # a run that got through would have something to send
     for d in ("own/Local", "own/Roaming"):
@@ -2438,22 +2450,27 @@ def check_own_places(r):
         return sorted(found + [os.path.join(d, x) for d, dirs, _ in os.walk(p.top) for x in dirs if x in ("JartinsLevelingGuide", "Uploader")])
 
     assert not written(), "the test's own made-up PC holds what it looks for: %s" % written()
+    test = ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top]
+    plain = ([], ["-Auto"], ["-Watch"])   # they never touch the shortcut while the notes are empty, guard or no guard
     count = 0
-    for what, named in (("neither", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top]),
-                        ("neither, and -Look as the only word of the tests", ["-Look", p.top]),
-                        ("-State alone", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top, "-State", p.state]),
-                        ("-StartupDir alone", ["-Endpoint", r.url, "-Field", FIELD, "-Look", p.top, "-StartupDir", p.startup])):
-        for mode in ([], ["-Setup", "-Answer", "yy"], ["-Auto"], ["-Watch"]):
-            Form.seen[:] = []
-            done = subprocess.run(ps_file(os.path.join(p.tool, "upload.ps1"), *(mode + named)), capture_output=True, encoding="utf-8", errors="replace",
-                                  timeout=300, stdin=subprocess.DEVNULL, env=e)
-            out = (done.stdout or "") + (done.stderr or "")
-            said = out.strip() == "" if mode == ["-Auto"] else "A test has to name its own -State and -StartupDir." in out   # (an automatic run has no window to say it in)
-            assert done.returncode == 2 and said and not Form.seen and not written() and not os.listdir(p.startup), \
-                ("a run with a word of the tests, %s named, %s: it ended with %d (2 is right), %d request(s) reached the form, and it left %s\n%s"
-                 % (what, " ".join(mode) or "by hand", done.returncode, len(Form.seen), written() + os.listdir(p.startup) or "nothing", out))
-            count += 1
-    assert not started_here(p.top), "a run that was held back left something running: %s" % started_here(p.top, lines=True)
+    try:
+        for what, named, modes in (("neither", test, plain),
+                                   ("neither, and -Look as the only word of the tests", ["-Look", p.top], plain),
+                                   ("-State alone", test + ["-State", p.state], plain),
+                                   ("-StartupDir alone", test + ["-StartupDir", p.startup], plain + (["-Setup", "-Answer", "yy"],))):
+            for mode in modes:
+                Form.seen[:] = []
+                done = subprocess.run(ps_file(os.path.join(p.tool, "upload.ps1"), *(mode + named)), capture_output=True, encoding="utf-8", errors="replace",
+                                      timeout=300, stdin=subprocess.DEVNULL, env=e)
+                out = (done.stdout or "") + (done.stderr or "")
+                said = out.strip() == "" if mode == ["-Auto"] else "A test has to name its own -State and -StartupDir." in out   # (an automatic run has no window to say it in)
+                assert done.returncode == 2 and said and not Form.seen and not written() and not os.listdir(p.startup), \
+                    ("a run with a word of the tests, %s named, %s: it ended with %d (2 is right), %d request(s) reached the form, and it left %s\n%s"
+                     % (what, " ".join(mode) or "by hand", done.returncode, len(Form.seen), written() + os.listdir(p.startup) or "nothing", out))
+                count += 1
+        assert not started_here(p.top), "a run that was held back left something running: %s" % started_here(p.top, lines=True)
+    finally:
+        end_all(p.top)   # (nothing, unless a run got through and started the part that stays in the made-up PC)
     return "%d runs held back" % count
 
 
