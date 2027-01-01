@@ -97,8 +97,12 @@ what to delete by hand if the folder went first.
 - Automatic sending on a Mac and on Linux starts only after your yes, is set up for you alone and without an
   administrator, and **Automatic sending on or off** takes all of it away again. `README.txt` names every file.
 - **Automatic sending on or off** is there for a Mac and for Linux too, so nothing has to be typed but y or n.
-- Windows: nothing changes in what you see or are asked. One fault is mended: now and then **Send my data** took
-  the part that runs in the background for gone, and started it anew.
+- A fault that 1.2.1 has is mended, on Windows too: if you switched automatic sending on with **Automatic sending
+  on or off** before **Send my data** had ever asked "Send it?", nothing was ever sent, and nothing said so. Now
+  **Automatic sending on or off** asks that question first, and with a no automatic sending stays off. If your PC
+  is in that state from 1.2.1, start **Send my data** once and answer y.
+- Windows: nothing else changes in what you see or are asked. One more fault is mended: now and then **Send my
+  data** took the part that runs in the background for gone, and started it anew.
 - Nothing new is sent: not which system you use, and not which PowerShell.
 
 ## What is new in 1.2.1
