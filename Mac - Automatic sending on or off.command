@@ -9,12 +9,12 @@
 # questions (-Setup). What is sent, and what is set up where, is written in README.txt and at the top of
 # upload.ps1, both in this folder.
 #
-# "Automatic sending on or off.command" (a Mac starts it with a double-click) and "Automatic sending on or
-# off.sh" (for Linux) are the same file under two names.
+# "Mac - Automatic sending on or off.command" (a Mac starts it with a double-click) and
+# "Linux - Automatic sending on or off.sh" (for Linux) are the same file under two names.
 
 here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 if [ -n "$here" ] && [ -f "$here/upload.ps1" ]; then
-  for start in "Send my data.command" "Send my data.sh"; do
+  for start in "Mac - Send my data.command" "Linux - Send my data.sh"; do
     if [ -f "$here/$start" ]; then
       exec /bin/sh "$here/$start" -Setup
     fi

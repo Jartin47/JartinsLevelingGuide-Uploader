@@ -27,8 +27,8 @@
 #
 # What this script does: it finds the game folder, looks in the guide's saved file for those codes and for
 # nothing else, sends them, and remembers what it sent so the same data is not sent twice. It changes no game
-# file and needs no administrator rights. Run it with "Send my data.cmd" in this folder on Windows, with
-# "Send my data.command" on a Mac and with "Send my data.sh" on Linux.
+# file and needs no administrator rights. Run it with "Windows - Send my data.cmd" in this folder on Windows, with
+# "Mac - Send my data.command" on a Mac and with "Linux - Send my data.sh" on Linux.
 #
 # It is one script for the three systems. On Windows it runs in Windows PowerShell 5.1, which is a part of
 # Windows. On a Mac and on Linux it runs in PowerShell 7, which the two start files find or, after a yes, fetch.
@@ -56,7 +56,7 @@ param(
   [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.4.1'
+$Version = '1.4.2'
 
 # ---------------------------------------------------------------- which system this is
 # The one place that tells the systems apart. Windows PowerShell 5.1 runs on Windows only and has no $IsMacOS or
@@ -93,7 +93,13 @@ $RetryEvery = 120         #   ... after a send that failed (then twice that, and
 if ($Pace -match '^\d+,\d+,\d+,\d+,\d+$') { $LookEvery, $StepEvery, $StillFor, $AutoEvery, $RetryEvery = [int[]]$Pace.Split(',') }
 $KeepRuns = 10            # how many runs are remembered, a line each
 $ShortcutName = 'Jartins Leveling Guide - send my data.lnk'
-$LauncherName = @{ Windows = 'Send my data.cmd'; Mac = 'Send my data.command'; Linux = 'Send my data.sh' }[$OS]
+# The two files the player starts, by system: the one that sends, and the one that switches automatic sending on or off.
+$LauncherName = @{ Windows = 'Windows - Send my data.cmd'; Mac = 'Mac - Send my data.command'; Linux = 'Linux - Send my data.sh' }[$OS]
+$SwitchName = @{ Windows = 'Windows - Automatic sending on or off.cmd'; Mac = 'Mac - Automatic sending on or off.command'; Linux = 'Linux - Automatic sending on or off.sh' }[$OS]
+# Windows: what the two were called up to version 1.4.1. A Startup shortcut that such a version made leads to the
+# first of them, and a copy on this PC that it made holds both.
+$OldLauncher = 'Send my data.cmd'
+$OldSwitch = 'Automatic sending on or off.cmd'
 # What starts the part that stays at sign-in on a Mac and on Linux: the name launchd knows it by on a Mac (its file
 # in Library/LaunchAgents is named so too), and the name of the systemd user service on Linux.
 $AgentName = 'com.github.jartin47.jartinslevelingguide-uploader'
@@ -1863,7 +1869,8 @@ function Forget-Job {   # a Mac: launchd forgets what it was told to start
 # On Windows only a copy this program made goes (Copy-Marked), or one the player was asked about and said yes to
 # ($asked: see Tell-Copy). And of that only what this program puts there, file by file and by name, and then the
 # folder when it is empty: nothing is looked for inside it, so nothing that lies deeper and nothing a link leads
-# to is ever touched, and neither are the notes beside it.
+# to is ever touched, and neither are the notes beside it. (The start files' old names are among them: version
+# 1.4.1 and older put them there, and a newer version that copies itself into that folder leaves them where they are.)
 # $script:CopyLeft says afterwards why the folder is still there, when it is: 'other' (something lies in it that
 # this program did not put there; what it did put there is gone), or what Windows said.
 function Remove-Copy([bool]$own, [bool]$asked = $false) {
@@ -1881,7 +1888,7 @@ function Remove-Copy([bool]$own, [bool]$asked = $false) {
     try {
       # a folder that only leads to another one (a link) is nobody's copy
       if ([int][System.IO.File]::GetAttributes($dir) -band [int][System.IO.FileAttributes]::ReparsePoint) { $script:CopyLeft = 'it is a link to another folder'; return }
-      foreach ($n in @('upload.ps1', $LauncherName, 'Automatic sending on or off.cmd', 'README.txt', 'LICENSE', $NumbersName)) {
+      foreach ($n in @('upload.ps1', $LauncherName, $SwitchName, $OldLauncher, $OldSwitch, 'README.txt', 'LICENSE', $NumbersName)) {
         $f = Join $dir $n
         if ([System.IO.File]::Exists($f)) { [System.IO.File]::SetAttributes($f, [System.IO.FileAttributes]::Normal); [System.IO.File]::Delete($f) }
       }
@@ -1908,7 +1915,7 @@ function Copy-Marked {
 function Mark-Copy([string]$dir) {
   $text = "This folder is a copy of the uploader of Jartin's Leveling Guide. The uploader made it itself, with your yes,`r`n" +
     "because the folder you unpacked lies on the network: automatic sending starts from this copy.`r`n" +
-    "`"Automatic sending on or off`" in the folder you unpacked, with a no, deletes this copy again.`r`n"
+    "`"$SwitchName`" in the folder you unpacked, with a no, deletes this copy again.`r`n"
   [System.IO.File]::WriteAllText((Join $dir $CopyMark), $text, $Utf8)
 }
 
@@ -2021,7 +2028,7 @@ function Tell-Mark {
   try { $mark = Get-Item -LiteralPath (Join $script:Base $LauncherName) -Stream Zone.Identifier -ErrorAction SilentlyContinue } catch { }
   if ($mark) {
     Say 'Windows may ask at each sign-in whether to run it, because it came from the internet. To stop that: right-click'
-    Say '"Send my data" in this folder, choose Properties, tick Unblock, then OK.'
+    Say ('"' + $LauncherName + '" in this folder, choose Properties, tick Unblock, then OK.')
   }
 }
 
@@ -2038,6 +2045,8 @@ function Repair-AutoStart($state) {
     if ($leads -ieq (Join $script:Base $LauncherName)) { Tell-Idle $state; return }
     $what = 'led to a folder that is gone'
     if ($leads -ne '' -and [System.IO.File]::Exists($leads)) { $what = 'led to another copy of this program' }
+    # (this very folder, by the name the start file had up to 1.4.1, whether or not that file is still there)
+    if ($leads -ieq (Join $script:Base $OldLauncher)) { $what = 'led to the old name of its start file' }
   } else {
     $what = 'was gone'
   }
@@ -2094,8 +2103,8 @@ function Tell-Sending([string]$hostName, [string]$walks = '') {
     Say 'your quests wants and whose way the guide does not know (its name and number, up to 24 spots for each,'
     Say 'without the time or the order). These are places you have been. They go to the same form as the quest'
     Say 'data, so count them as public. A yes below is a yes to them too.'
-    Say 'To send the rest without them: answer n here. Then start "Automatic sending on or off", answer n to'
-    Say 'sending by itself and n to the places, and start "Send my data" again.'
+    Say ('To send the rest without them: answer n here. Then start "' + $SwitchName + '",')
+    Say ('answer n to sending by itself and n to the places, and start "' + $LauncherName + '" again.')
   }
   Say ''
   Say ('It goes to a form' + $at + ' that the author owns. The answers are kept in a sheet that can be read')
@@ -2148,19 +2157,19 @@ function Ask-AutoStart($state) {
     Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
     Say 'Windows on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
     Say ('sends what is new. It is started by a shortcut in your Startup folder, and Task Manager lists it as "' + $ShellName + '".')
-    Say '"Automatic sending on or off" in this folder ends it at once.'
+    Say ('"' + $SwitchName + '" in this folder ends it at once.')
   } elseif ($OS -eq 'Mac') {
     Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in to'
     Say 'this Mac on: it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it'
     Say 'sends what is new. It is started by one small file in Library/LaunchAgents in your own folder, and Activity'
     Say 'Monitor lists it as "pwsh". The Mac may tell you that "sh" was added to what runs in the background: that is this.'
-    Say '"Automatic sending on or off" in this folder ends it at once and takes that file away again.'
+    Say ('"' + $SwitchName + '" in this folder ends it at once and takes that file away again.')
   } else {
     Say 'This program can send by itself after you play. For that it stays running in the background, from sign-in on:'
     Say 'it watches the guide''s saved file, and when the game has written it (at each logout and /reload) it sends what'
     Say 'is new. It is started by a systemd user service: one small file in .config/systemd/user in your home folder. No'
     Say 'administrator is needed for it, and the system lists it as "pwsh".'
-    Say '"Automatic sending on or off" in this folder ends it at once and takes that file away again.'
+    Say ('"' + $SwitchName + '" in this folder ends it at once and takes that file away again.')
   }
   if (Ask 'Send new data by itself after you play?') {
     # Nothing is ever sent without the yes to sending itself. "Send my data" asks for it when it has something to
@@ -2192,9 +2201,9 @@ function Ask-AutoStart($state) {
       Write-State $statePath $state   # the one that stays looks for this
       if ($OS -eq 'Mac' -and -not (Same-Path $script:Base $PSScriptRoot)) {
         Say 'Automatic sending is on. It runs from the copy in your Library, and goes on when this folder is moved or'
-        Say 'deleted: to end it, use "Automatic sending on or off".'
+        Say ('deleted: to end it, use "' + $SwitchName + '".')
       } else {
-        Say 'Automatic sending is on. Leave this folder where it is; if you move it, run "Send my data" once.'
+        Say ('Automatic sending is on. Leave this folder where it is; if you move it, run "' + $LauncherName + '" once.')
         if ($OS -ne 'Windows' -and (Inside (Base-PowerShell $script:Base) $script:Base)) {
           Say 'PowerShell 7 lies in this folder too (the folder "powershell-..."), and automatic sending needs it there.'
         }
@@ -2212,7 +2221,7 @@ function Ask-AutoStart($state) {
       $state.Remove('auto')
     }
   } else {
-    if (End-AutoStart $state) { Say 'Automatic sending is off, and nothing of it is running. Run "Send my data" whenever you like.' }
+    if (End-AutoStart $state) { Say ('Automatic sending is off, and nothing of it is running. Run "' + $LauncherName + '" whenever you like.') }
     else { Say 'Automatic sending is off. The part in the background is still busy and ends as soon as it is done.' }
     Tell-Copy
   }
@@ -2595,7 +2604,7 @@ function Copy-Program([string]$dir) {
   # all, so that a copy that was not made whole is known as one too.
   if ($OS -eq 'Windows') { Mark-Copy $dir }
   $names = @('upload.ps1', $LauncherName, 'README.txt', 'LICENSE')
-  if ($OS -eq 'Windows') { $names += 'Automatic sending on or off.cmd' }
+  if ($OS -eq 'Windows') { $names += $SwitchName }
   foreach ($n in $names) {
     if ([System.IO.File]::Exists((Join $PSScriptRoot $n))) { [System.IO.File]::Copy((Join $PSScriptRoot $n), (Join $dir $n), $true) }
   }
@@ -2717,7 +2726,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -lt 7) {
   Say ('This program needs PowerShell 7 or newer. The one that started it is PowerShell ' + $PSVersionTable.PSVersion + ', which is too old. Nothing was sent.')
   if ($Real -eq 'Windows') {
-    Say 'To get on: start "Send my data.cmd" in this folder instead. It uses the PowerShell that Windows has.'
+    Say 'To get on: start "Windows - Send my data.cmd" in this folder instead. It uses the PowerShell that Windows has.'
   } else {
     if ([string]$env:JLG_PWSH -ne '') { Say ('The old one is ' + $env:JLG_PWSH) }
     Say 'To get on: install PowerShell 7 or newer in its place, as Microsoft''s own page says:'

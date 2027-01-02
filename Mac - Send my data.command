@@ -10,8 +10,8 @@
 # asks first. It checks what arrived against the fingerprints below before it unpacks or starts anything of it.
 # It asks for no password and installs nothing: delete this folder and all of it is gone.
 #
-# "Send my data.command" (a Mac starts it with a double-click) and "Send my data.sh" (for Linux) are the same
-# file under two names.
+# "Mac - Send my data.command" (a Mac starts it with a double-click) and "Linux - Send my data.sh" (for Linux)
+# are the same file under two names.
 
 PS_VERSION=7.7.1
 # The SHA-256 fingerprints of Microsoft's four archives of that version, as "hashes.sha256" among the files of
@@ -79,7 +79,7 @@ fingerprint() {
 }
 
 if [ -z "$sys" ]; then
-  echo "This file is for a Mac and for Linux. On Windows, start \"Send my data.cmd\" in this folder."
+  echo "This file is for a Mac and for Linux. On Windows, start \"Windows - Send my data.cmd\" in this folder."
   finish 2
 fi
 here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)

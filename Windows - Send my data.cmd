@@ -8,7 +8,7 @@ if exist "%~dp0upload.ps1" goto run
 if /i "%~1"=="-Auto" exit /b 2
 echo This file cannot work alone: upload.ps1 has to be beside it. Nothing was sent.
 echo If you opened the zip and started this inside it: close this window, right-click the zip, choose
-echo "Extract All", and start "Send my data" in the folder that makes.
+echo "Extract All", and start "Windows - Send my data.cmd" in the folder that makes.
 echo.
 pause
 exit /b 2
