@@ -688,13 +688,41 @@ def held_back(p, words):
     assert words in out and "Nothing was sent" in out and "/jlg export" in out, "a computer that holds scripts back:\n" + out
 
 
+def holds(text, word):
+    """Is the word in the text? A word that is all digits (a made-up realm's number) counts only where no other digit
+    stands directly before or after it: the program's notes hold times in seconds, and for two seconds every 27.8
+    hours such a time ends in one of those numbers (1798873918)."""
+    if word.isdigit():
+        return re.search("(?<![0-9])%s(?![0-9])" % word, text) is not None
+    return word in text
+
+
 def no_secrets(where, text, words=None):
     for w in words or combat_log.SECRET:
-        assert w not in text, "%s holds %r" % (where, w)
+        assert not holds(text, w), "%s holds %r" % (where, w)
+
+
+def check_no_secrets():
+    """What no_secrets finds and what it leaves alone: a realm's number wherever it stands for itself, but not the
+    same digits inside a longer number, such as a time."""
+    for realm in ("73918", "73919"):
+        assert realm in combat_log.SECRET, "the tests no longer look for the realm %s" % realm
+        for fine in ("autoseen=17988%s\r\nconsent=1\r\n" % realm, "17988" + realm, realm + "00000", "1%s2" % realm):
+            no_secrets("a text with a longer number in it", fine)
+        for bad in ("Player-%s-0ABCDEF1" % realm, "(%s,1,2)" % realm, realm, realm + " at the start", "at the end " + realm,
+                    "a=17988%s b=%s" % (realm, realm)):
+            # (asked for the number alone, and then as the checks ask, for every word)
+            for words in ((realm,), None):
+                try:
+                    no_secrets("", bad, words)
+                except AssertionError:
+                    continue
+                raise AssertionError("the tests do not find the realm %s in %r" % (realm, bad))
 
 
 def check_combat(r, rules):
     """Numbers from the combat log, only with a yes of their own, right to the last figure, without a name (tests 19 to 24)."""
+    check_no_secrets()
     reader, pid, digest, one, windows = r.reader, r.pid, r.digest, r.one, rules == "Windows"
     Log, same, totals = combat_log.Log, combat_log.same, combat_log.totals
     game = GAME[rules]
