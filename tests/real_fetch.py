@@ -49,7 +49,7 @@ def check():
         os.makedirs(tool)
         for d in ("farm", "root", "home", "elsewhere"):
             os.makedirs(os.path.join(tmp, d))
-        for n in ("Send my data.sh", "Send my data.command"):
+        for n in ("Linux - Send my data.sh", "Mac - Send my data.command"):
             shutil.copy2(os.path.join(SRC, n), os.path.join(tool, n))
         io.open(os.path.join(tool, "upload.ps1"), "w", encoding="ascii", newline="\n").write(STAND_IN)
         for n in TOOLS:
@@ -58,7 +58,7 @@ def check():
         e = {k: v for k, v in os.environ.items() if k in ("TMPDIR", "LANG", "LC_ALL")}
         e.update(PATH=os.path.join(tmp, "farm"), HOME=os.path.join(tmp, "home"), JLG_TEST_ROOT=os.path.join(tmp, "root"))
         # a Mac starts the .command by its first line, as a double-click does; Linux is told "sh"
-        start = [os.path.join(tool, "Send my data.command")] if mac else ["/bin/sh", os.path.join(tool, "Send my data.sh")]
+        start = [os.path.join(tool, "Mac - Send my data.command")] if mac else ["/bin/sh", os.path.join(tool, "Linux - Send my data.sh")]
 
         def run(said, env=e):
             r = subprocess.run(start + ["one", "two words"], input=said, capture_output=True, encoding="utf-8", errors="replace",
@@ -82,7 +82,7 @@ def check():
         home = os.path.join(tool, "powershell-" + VERSION)
         assert os.access(os.path.join(home, "pwsh"), os.X_OK), "pwsh is not there, or is not marked as a program"
         inside = {n.split(os.sep)[0] for n in listing(tool)}
-        assert inside == {"Send my data.sh", "Send my data.command", "upload.ps1", "powershell-" + VERSION}, "what is in the folder afterwards: %s" % sorted(inside)
+        assert inside == {"Linux - Send my data.sh", "Mac - Send my data.command", "upload.ps1", "powershell-" + VERSION}, "what is in the folder afterwards: %s" % sorted(inside)
         for d in ("root", "elsewhere", "farm"):
             assert not [n for n in listing(os.path.join(tmp, d)) if d != "farm" or n not in TOOLS], "something was written into " + d
         unpacked = size(home) / 1e6

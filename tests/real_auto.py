@@ -34,6 +34,7 @@ SRC = os.path.dirname(HERE)
 MAC = sys.platform == "darwin"
 SYSTEM = "a Mac (launchd)" if MAC else "Linux (systemd)"
 NAME = stand_ins.LABEL if MAC else stand_ins.UNIT
+START = "Mac - Send my data.command" if MAC else "Linux - Send my data.sh"
 PACE = "1,1,2,6,3"      # the program's own times, shortened, as in the other checks of the part that stays
 PATIENCE = 300
 ODD = "My Things & 'more' (x) \u00dcb"   # in the program's folder name: what trips a careless file
@@ -106,7 +107,7 @@ class Real:
     def command(self, *args, tool=None):
         """As a player starts it: the start file. (What a test has to give goes along: the form on this machine, the
         notes' own place, the shortened times.)"""
-        return ["/bin/sh", os.path.join(tool or self.tool, "Send my data.sh")] + list(args) + [
+        return ["/bin/sh", os.path.join(tool or self.tool, START)] + list(args) + [
             "-Endpoint", self.url, "-Field", FIELD, "-State", self.state, "-Pace", PACE, "-Wait", "0"]
 
     def run(self, *args, tool=None, keep=False, **env):
@@ -297,7 +298,7 @@ def steps(r, version, say, go):
 
         # ---- 4. a file held for one program alone: a second part ends at once, and a run by hand sees the first
         r.begin(4, "there is never a second one")
-        again = subprocess.run(["/bin/sh", os.path.join(r.tool, "Send my data.sh"), "-Watch", "-Endpoint", r.url, "-Field", FIELD, "-State", r.state, "-Pace", PACE, "-Wait", "0"],
+        again = subprocess.run(["/bin/sh", os.path.join(r.tool, START), "-Watch", "-Endpoint", r.url, "-Field", FIELD, "-State", r.state, "-Pace", PACE, "-Wait", "0"],
                                capture_output=True, encoding="utf-8", errors="replace", timeout=600, stdin=subprocess.DEVNULL, env=r.env(), cwd=r.home)
         r.last = (again.stdout or "") + (again.stderr or "")
         r.must(again.returncode == 0 and r.stays() == first, "a second part that stays: ended with %d, and the first is %s" % (again.returncode, "still there" if alive(first) else "gone"))
@@ -518,7 +519,7 @@ def reset(r):
     gone = r.tool + " gone"
     if os.path.isdir(gone) and not os.path.exists(r.tool):
         os.rename(gone, r.tool)
-    if os.path.isfile(os.path.join(r.tool, "Send my data.sh")) and (os.path.lexists(r.entry) or r.stays() or r.remembered().get("auto") == "1"):
+    if os.path.isfile(os.path.join(r.tool, START)) and (os.path.lexists(r.entry) or r.stays() or r.remembered().get("auto") == "1"):
         r.run("-Setup", "-Answer", "nn")
     if MAC:
         sh("launchctl", "bootout", "gui/%s/%s" % (r.uid, NAME))
@@ -549,7 +550,7 @@ def clean_up(r, server):
     Form.hold.set()
     try:
         for tool in (r.tool, r.tool + " gone"):
-            if os.path.isfile(os.path.join(tool, "Send my data.sh")) and (os.path.lexists(r.entry) or r.stays()):
+            if os.path.isfile(os.path.join(tool, START)) and (os.path.lexists(r.entry) or r.stays()):
                 r.run("-Setup", "-Answer", "nn", tool=tool)
         if MAC:
             sh("launchctl", "bootout", "gui/%s/%s" % (r.uid, NAME))

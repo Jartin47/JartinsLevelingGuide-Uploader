@@ -1,6 +1,7 @@
-"""The tests of the start files for a Mac and for Linux: "Send my data.command" and "Send my data.sh", one file
-under two names; "Automatic sending on or off.command" and ".sh", one file under two names as well; and the one line
-the system runs at sign-in when automatic sending is on (upload.ps1 has it as $EntryLine).
+"""The tests of the start files for a Mac and for Linux: "Mac - Send my data.command" and "Linux - Send my data.sh",
+one file under two names; "Mac - Automatic sending on or off.command" and "Linux - Automatic sending on or off.sh",
+one file under two names as well; and the one line the system runs at sign-in when automatic sending is on (upload.ps1
+has it as $EntryLine).
 
 Each is run as it is, by every shell that is here (sh, and dash and bash where they are), with stand-ins in the
 place of the programs it calls: "uname" says which system and chip this is, "curl" and "wget" hand over what the
@@ -18,8 +19,8 @@ import hashlib, io, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, tr
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
 WINDOWS = os.name == "nt"
-NAMES = ("Send my data.sh", "Send my data.command")
-SWITCH = ("Automatic sending on or off.sh", "Automatic sending on or off.command")
+NAMES = ("Linux - Send my data.sh", "Mac - Send my data.command")
+SWITCH = ("Linux - Automatic sending on or off.sh", "Mac - Automatic sending on or off.command")
 VERSION = "7.7.1"
 # The fingerprints of Microsoft's four archives of PowerShell 7.7.1, from "hashes.sha256" among the files of its
 # release (github.com/PowerShell/PowerShell/releases/tag/v7.7.1). The start file has to carry the same four.

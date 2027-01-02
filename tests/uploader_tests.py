@@ -29,13 +29,18 @@ SECOND = {"Windows": "drives/C/World of Warcraft/_forever_", "Mac": "Users/Share
           "Linux": "home/Games/wow/drive_c/World of Warcraft/_forever_"}
 # ... and the one the program itself lies in, three folders down
 AROUND = {"Windows": "drives/C/Program Files (x86)/World of Warcraft/_forever_", "Mac": GAME["Mac"], "Linux": GAME["Linux"]}
-START_FILES = ("Send my data.command", "Send my data.sh")
-SWITCH_FILES = ("Automatic sending on or off.command", "Automatic sending on or off.sh")
+START_FILES = ("Mac - Send my data.command", "Linux - Send my data.sh")
+SWITCH_FILES = ("Mac - Automatic sending on or off.command", "Linux - Automatic sending on or off.sh")
 PATIENCE = 300  # seconds: how long a check of the part that stays waits for something to happen (it goes on at once when it has)
 LONGEST = 900   # seconds: the longest such a check waits for a send that has begun
 TRIES = 5       # how often a check is played again when this computer, and not the program, was too slow for it
 # what a player gets: the files of a release's zip
-PLAYER_FILES = ("Send my data.cmd", "Automatic sending on or off.cmd") + START_FILES + SWITCH_FILES + ("upload.ps1", "README.txt", "LICENSE")
+PLAYER_FILES = ("Windows - Send my data.cmd", "Windows - Automatic sending on or off.cmd") + START_FILES + SWITCH_FILES + ("upload.ps1", "README.txt", "LICENSE")
+# the two files a player starts, by system: the one that sends, and the one that switches automatic sending on or off
+STARTS = {"Windows": PLAYER_FILES[:2], "Mac": (START_FILES[0], SWITCH_FILES[0]), "Linux": (START_FILES[1], SWITCH_FILES[1])}
+# Windows: what the two were called up to version 1.4.1, by what they are called now
+WAS = {"Windows - Send my data.cmd": "Send my data.cmd", "Windows - Automatic sending on or off.cmd": "Automatic sending on or off.cmd"}
+NOW = dict((old, new) for new, old in WAS.items())
 
 
 class Round:
@@ -78,7 +83,7 @@ def function_text(name):
 
 def check_files():
     """What the files themselves have to be, before anything is run."""
-    for name in ("upload.ps1", "Send my data.cmd", "Automatic sending on or off.cmd", "README.txt"):
+    for name in ("upload.ps1", "Windows - Send my data.cmd", "Windows - Automatic sending on or off.cmd", "README.txt"):
         data = raw(name)
         assert all(b < 128 for b in data), "%s is not plain ASCII (Windows PowerShell reads other bytes wrongly)" % name
         assert b"\n" not in data.replace(b"\r\n", b""), "%s needs CRLF line ends" % name
@@ -137,7 +142,7 @@ def check_files():
     # needed, and how to get on. (Read in the text only: there is no such PowerShell here to run it with.)
     old = shipped[shipped.index("$PSVersionTable.PSVersion.Major -lt 7"):][:1600]
     for words in ("needs PowerShell 7 or newer", "$PSVersionTable.PSVersion + ', which is too old", "install-powershell-on-macos", "linux-overview",
-                  "offers to fetch PowerShell 7 into this", "Send my data.cmd"):
+                  "offers to fetch PowerShell 7 into this", "Windows - Send my data.cmd"):
         assert words in old, "what a PowerShell that is too old is told lacks %r" % words
     # the part that stays: the new text goes over the old one, and only then the file is cut to its length
     write = function_text("Write-Watch")
@@ -339,7 +344,7 @@ def check_sending(r, rules):
         # the shortcut starts the launcher in this very folder, with -Auto, in a minimised (not a hidden) window
         ask = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath + '|' + $s.Arguments + '|' + $s.WindowStyle" % p.lnk.replace("'", "''")
         target, arguments, style = (ps_command(ask).split("|") + ["", "", ""])[:3]
-        assert os.path.normcase(target) == os.path.normcase(os.path.join(p.tool, "Send my data.cmd")) and arguments == "-Auto" and style == "7", \
+        assert os.path.normcase(target) == os.path.normcase(os.path.join(p.tool, "Windows - Send my data.cmd")) and arguments == "-Auto" and style == "7", \
             "the Startup shortcut is wrong: %r" % ((target, arguments, style),)
     else:   # the one file that starts it at sign-in is made, for this very folder; nothing is started in a test that did not ask for it
         assert mem.get("auto") == "1" and "Automatic sending is on." in out, "automatic sending was accepted and is not on: %s\n%s" % (mem, out)
@@ -510,7 +515,7 @@ def check_finding(r):
     p = pc()
     p.game("drives/D/Games/World of Warcraft/_forever_", pid, digest, one)
     p.remember(auto="1", consent="1", **{"sent__" + pid: "%s %d" % (digest, int(time.time()) - 7 * 86400)})
-    mine = os.path.join(p.tool, "Send my data.cmd")
+    mine = os.path.join(p.tool, "Windows - Send my data.cmd")
     p.make_shortcut(p.at("drives/D/Games/World of Warcraft/_forever_/Interface/AddOns/JartinsLevelingGuide/Uploader/Send my data.cmd"))
     out = ok(p, "a shortcut that leads nowhere", expect=[])
     assert "led to a folder that is gone. Repaired" in out and os.path.normcase(p.shortcut()) == os.path.normcase(mine), "the shortcut was not mended: %s\n%s" % (p.shortcut(), out)
@@ -526,13 +531,13 @@ def check_finding(r):
     out = ok(p, "by hand after an automatic run", expect=[])
     assert "has not run by itself" not in out, out
     os.remove(p.lnk)
-    p.write("drives/C/Users/someone/Desktop/JartinsLevelingGuide-Uploader/Send my data.cmd:Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n")
+    p.write("drives/C/Users/someone/Desktop/JartinsLevelingGuide-Uploader/Windows - Send my data.cmd:Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n")
     out = ok(p, "a shortcut that is gone", expect=[])
     assert "tick Unblock" in out, "nothing was said about the mark Windows puts on downloaded files:\n" + out
     assert "was gone. Repaired" in out and p.shortcut(), "the missing shortcut was not made again:\n" + out
     second = tool_copy(SRC, p.at("drives/D/Uploader two"))
     out = ok(p, "a shortcut that leads to another copy", expect=[], tool=second)
-    assert "another copy" in out and os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(second, "Send my data.cmd")), out
+    assert "another copy" in out and os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(second, "Windows - Send my data.cmd")), out
     p.remember(auto="0", consent="1", **{"sent__" + pid: "%s 1" % digest})
     os.remove(p.lnk)
     ok(p, "automatic sending off", expect=[])
@@ -622,7 +627,7 @@ def check_finding(r):
     # 18. the launcher alone, as when it is started inside the zip; and a PC that lets scripts do next to nothing
     if p.real_launcher():
         os.makedirs(p.at("inside the zip"))
-        shutil.copy(mine if os.path.exists(mine) else os.path.join(SRC, "Send my data.cmd"), p.at("inside the zip"))
+        shutil.copy(mine if os.path.exists(mine) else os.path.join(SRC, "Windows - Send my data.cmd"), p.at("inside the zip"))
         code, out, reqs = p.run(launcher=True, tool=p.at("inside the zip"))
         assert code == 2 and not reqs and "Extract All" in out and "Press any key" in out, "the launcher alone: %d %s" % (code, out)
     held_back(p, "does not let this program work on this PC")
@@ -907,7 +912,7 @@ def check_places(r, rules):
         for words in ("This sends the data the guide collected", "places too: where you stood when you saw a creature one of your quests wants",
                       "up to 24 spots for each, without the time or the order", "These are places you have been.",
                       "They go to the same form as the quest data, so count them as public.", "A yes below is a yes to them too.",
-                      'start "Automatic sending on or off", answer n to sending by itself and n to the places',
+                      'start "%s", answer n to sending by itself and n to the places, and start "%s" again.' % (STARTS[rules][1], STARTS[rules][0]),
                       "Ready: install %s, places for 3 creature(s), %d characters in 2 part(s)." % (pid, sum(len(c) for c in spots)), "Nothing was sent."):
             assert words in out, "test 51: the window does not say %r:\n%s" % (words, out)
         assert not sent and alone not in out and not [k for k in p.remembered() if k in ("consent", "walks")], "test 51, a no: %d request(s), %s" % (len(sent), p.remembered())
@@ -1501,7 +1506,7 @@ def check_background(r):
         old = p.at("drives/D/Old/Send my data.cmd"); p.write("drives/D/Old/Send my data.cmd", "@echo off\r\n"); p.make_shortcut(old)
         code, out, reqs = p.run()
         assert code == 0 and answers(reqs) == one and "Repaired" in out and "Before version 1.2.0 it ran only once at each sign-in" in out and "It is running now" in out, out
-        assert os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(p.tool, "Send my data.cmd"))
+        assert os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(p.tool, "Windows - Send my data.cmd"))
         n = stays(p)["pid"]
         subprocess.run(["taskkill", "/F", "/PID", n], capture_output=True)
         until("ended by force", lambda: not alive(n))
@@ -1579,7 +1584,7 @@ def check_background(r):
         mark = re.search(r"(?m)^\$CopyMark = '([^']+)'", raw("upload.ps1").decode("ascii"))
         assert mark, "test 50: upload.ps1 names no file that it marks its copy with ($CopyMark)"
         mark = mark.group(1)
-        whole = sorted(["Automatic sending on or off.cmd", "LICENSE", "README.txt", "Send my data.cmd", "upload.ps1", mark])
+        whole = sorted(["Windows - Automatic sending on or off.cmd", "LICENSE", "README.txt", "Windows - Send my data.cmd", "upload.ps1", mark])
         made = set()
         start = lambda: dict(consent="1", **{"sent__" + pid: "%s 1" % digest})   # the notes of a PC that sent its saved file before
 
@@ -1602,14 +1607,14 @@ def check_background(r):
                     if name != mark:
                         shutil.copy(os.path.join(p.tool, name), local)
                 io.open(os.path.join(local, mark), "w", encoding="ascii", newline="").write("the test put this here, as the program does\r\n")
-                p.make_shortcut(os.path.join(local, "Send my data.cmd"))
+                p.make_shortcut(os.path.join(local, "Windows - Send my data.cmd"))
                 p.remember(auto="1", **start())
                 code, out, reqs = p.run("-Auto", launcher=True, tool=local)
                 assert code == 0 and out.strip() == "", "test 50, automatic sending starts from the copy: %d %r" % (code, out)
                 made.add("the test made the copy (Windows shows no network folder here)")
             assert sorted(os.listdir(local)) == whole, "test 50: the copy holds %s" % sorted(os.listdir(local))
             assert stays(p) and os.path.normcase("dir=" + local) in os.path.normcase(watch_text(p)), "test 50: the copy is not the one that runs: " + watch_text(p)
-            assert os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(local, "Send my data.cmd")), "test 50: the shortcut leads to %s" % p.shortcut()
+            assert os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(local, "Windows - Send my data.cmd")), "test 50: the shortcut leads to %s" % p.shortcut()
             return far, local
 
         def apart(p):
@@ -1748,7 +1753,7 @@ def check_background(r):
         # automatic sending, "Delete it too?", and only a typed yes deletes it. Nothing else ever touches such a
         # folder: not a typed no, not Enter alone, not a window that is closed at the question, not a window that
         # was started in that folder (it does not ask), not the start at sign-in, not the part that stays
-        old_copy = [name for name in whole if name != mark]   # what the copy of 1.2.1 held
+        old_copy = sorted(WAS.get(name, name) for name in whole if name != mark)   # what the copy of 1.2.1 held, by the names of then
         asks = ("An older copy of this program lies in", "An older version of this program put it there, or you did: this version cannot tell which.")
         it_stays = "The older copy stays where it is. The next no to automatic sending asks about it again."
 
@@ -1758,7 +1763,7 @@ def check_background(r):
             local = p.at("state/Uploader")
             os.makedirs(local)
             for name in old_copy:
-                shutil.copy(os.path.join(p.tool, name), local)
+                shutil.copy(os.path.join(p.tool, NOW.get(name, name)), os.path.join(local, name))
             p.make_shortcut(os.path.join(local, "Send my data.cmd"))
             p.remember(auto="1", **start())
             code, out, reqs = p.run("-Auto", launcher=True, tool=local)
@@ -1819,7 +1824,7 @@ def check_background(r):
         local = tool_copy(SRC, p.at("state/Uploader"))
         os.makedirs(os.path.join(local, "deeper"))
         shutil.copy(os.path.join(p.tool, "upload.ps1"), os.path.join(local, "deeper"))
-        rest = sorted(set(os.listdir(local)) - set(old_copy))
+        rest = sorted(set(os.listdir(local)) - set(old_copy) - set(whole))
         assert len(rest) > 1 and mark not in rest, "test 50: the unpacked folder holds nothing but what a copy holds: %s" % rest
         code, out, reqs = p.run("-Setup", "-Answer", "nyn")
         flat = asked(out, local, "a typed yes, with more in the folder")
@@ -1836,7 +1841,7 @@ def check_background(r):
             link, elsewhere = p.at("state/Uploader"), p.at("drives/D/Elsewhere")
             os.makedirs(elsewhere)
             for name in held:
-                shutil.copy(os.path.join(p.tool, name if name != mark else "LICENSE"), os.path.join(elsewhere, name))
+                shutil.copy(os.path.join(p.tool, NOW.get(name, name) if name != mark else "LICENSE"), os.path.join(elsewhere, name))
             if subprocess.run(["cmd", "/c", "mklink", "/J", link, elsewhere], capture_output=True).returncode != 0 or not os.path.exists(os.path.join(link, "upload.ps1")):
                 break
             try:
@@ -1919,14 +1924,14 @@ def check_background(r):
         far = "\\\\localhost\\%s$%s" % (p.tool[0], p.tool[2:])
         if not os.path.exists(os.path.join(far, "upload.ps1")):
             return copied + "; automatic sending from a network folder was NOT tested (Windows shows none here)"
-        p.make_shortcut(os.path.join(far, "Send my data.cmd"))
+        p.make_shortcut(os.path.join(far, "Windows - Send my data.cmd"))
         code, out, reqs = p.run("-Auto", launcher=True, tool=far)   # at sign-in, never asked anything: it works from there as before
         assert code == 0 and out.strip() == "" and stays(p), "automatic from a network folder: %d %r" % (code, out)
         idle()
         p.run("-Setup", "-Answer", "nn")
         assert not stays(p)
         p.remember(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
-        p.make_shortcut(os.path.join(far, "Send my data.cmd"))
+        p.make_shortcut(os.path.join(far, "Windows - Send my data.cmd"))
         code, out, reqs = p.run("-Answer", "n", tool=far)
         assert code == 0 and "lies on a network folder" in out and "better copy the folder onto this PC" in out and not os.path.exists(p.at("state/Uploader")), out
         code, out, reqs = p.run(tool=far)
@@ -1934,7 +1939,7 @@ def check_background(r):
         idle()
         code, out, reqs = p.run("-Setup", "-Answer", "yyn", tool=far)
         local = p.at("state/Uploader")
-        assert "Copied" in out and os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(local, "Send my data.cmd")), "%s\n%s" % (p.shortcut(), out)
+        assert "Copied" in out and os.path.normcase(p.shortcut()) == os.path.normcase(os.path.join(local, "Windows - Send my data.cmd")), "%s\n%s" % (p.shortcut(), out)
         w = watch_text(p)
         assert os.path.normcase("dir=" + local) in os.path.normcase(w), "the copy is not the one that runs: " + w
         assert p.remembered().get("consent") == "1", "the yes was lost"
@@ -2419,7 +2424,7 @@ def check_auto(r, rules):
                 code, out, reqs = p.run("-Setup", "-Answer", "yyn")
                 assert "Copied." in out and "It runs from the copy in your Library" in out and "It is running now" in out, s.told("test 44, a copy:\n" + out)
                 check_entry(p, p.copy, "1,1,2,6,3")
-                assert sorted(os.listdir(p.copy)) == ["LICENSE", "README.txt", "Send my data.command", "upload.ps1"], "test 44: the copy holds %s" % sorted(os.listdir(p.copy))
+                assert sorted(os.listdir(p.copy)) == ["LICENSE", "Mac - Send my data.command", "README.txt", "upload.ps1"], "test 44: the copy holds %s" % sorted(os.listdir(p.copy))
                 assert same_file(s.now()["dir"], p.copy), s.told("test 44: the copy is not the one that stays")
                 s.until("test 44, the copy sends", lambda: sent_digest() == digest)
                 n = s.pid()

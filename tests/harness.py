@@ -20,6 +20,9 @@ REAL = "Windows" if WINDOWS else "Mac" if sys.platform == "darwin" else "Linux"
 # The made-up computers a test can build here, by the system whose rules the script follows on them. The script
 # takes another system's rules only on a made-up computer (-Look with -System); Windows' rules need Windows itself.
 RULES = {"Windows": ("Windows", "Mac", "Linux"), "Mac": ("Mac", "Linux"), "Linux": ("Linux", "Mac")}[REAL]
+# The file the player starts on this computer's own system, and what it was called up to version 1.4.1.
+START = {"Windows": "Windows - Send my data.cmd", "Mac": "Mac - Send my data.command", "Linux": "Linux - Send my data.sh"}[REAL]
+OLD_START = {"Windows": "Send my data.cmd", "Mac": "Send my data.command", "Linux": "Send my data.sh"}[REAL]
 
 FIELD = "entry.4242"
 AGENT = "Mozilla/5.0 (guide data uploader)"
@@ -241,7 +244,16 @@ def saved_file(pid, digest, codes, quests=900, at=1765700000, tail="", walks=Non
 
 def released(blob, sha256):
     """The script of a version that was released, as this repository's own history has it, with the form's address
-    taken out of it as out of every copy a test runs (tool_copy).
+    taken out of it as out of every copy a test runs (tool_copy)."""
+    text = released_file(blob, sha256).decode("ascii")
+    text, n = re.subn(r"(?m)^\$FormUrl = '[^']*'", "$FormUrl = ''", text)
+    text, m = re.subn(r"(?m)^\$FormField = '[^']*'", "$FormField = ''", text)
+    assert n == 1 and m == 1, "the program as it was released does not have its two address lines"
+    return text
+
+
+def released_file(blob, sha256):
+    """One file of a version that was released, byte for byte as this repository's own history has it.
     git gives the file by the id of its text. That id is the same in every copy of the repository whose history holds
     a commit with that file, whatever the commits' own ids are there. What git gives is checked against the file's
     SHA-256 fingerprint before anything is done with it.
@@ -255,11 +267,7 @@ def released(blob, sha256):
         blob, got.stderr.decode("utf-8", "replace").strip(), need)
     found = hashlib.sha256(got.stdout).hexdigest()
     assert found == sha256, "What git gives as the program that was released is not that program: its SHA-256 is %s, and %s was released." % (found, sha256)
-    text = got.stdout.decode("ascii")
-    text, n = re.subn(r"(?m)^\$FormUrl = '[^']*'", "$FormUrl = ''", text)
-    text, m = re.subn(r"(?m)^\$FormField = '[^']*'", "$FormField = ''", text)
-    assert n == 1 and m == 1, "the program as it was released does not have its two address lines"
-    return text
+    return got.stdout
 
 
 class Form(http.server.BaseHTTPRequestHandler):
@@ -401,14 +409,19 @@ class MadeUpPC:
         io.open(self.at(path), "wb").write(data.encode("utf-8") if isinstance(data, str) else data)
 
     def real_launcher(self):
-        """Whether a run "as the player starts it" goes through the start file itself: "Send my data.cmd" on Windows
-        (it starts Windows PowerShell, so only in a round with that), "Send my data.sh" on a real Mac or Linux."""
+        """Whether a run "as the player starts it" goes through the start file itself: "Windows - Send my data.cmd" on
+        Windows (it starts Windows PowerShell, so only in a round with that), "Mac - Send my data.command" on a real
+        Mac, "Linux - Send my data.sh" on a real Linux. In a folder that has it by its old name only (a copy of
+        version 1.4.1 or older) it goes through that one, and so it does with launcher="old"."""
         return (self.windows and not core()) if WINDOWS else self.rules == REAL
 
     def command(self, *args, launcher=False, tool=None, address=True):
         tool = tool or self.tool
         if launcher and self.real_launcher():
-            head = [os.path.join(tool, "Send my data.cmd")] if WINDOWS else ["sh", os.path.join(tool, "Send my data.sh")]
+            start = os.path.join(tool, START)
+            if launcher == "old" or not os.path.exists(start):
+                start = os.path.join(tool, OLD_START)
+            head = [start] if WINDOWS else ["sh", start]
         else:
             head = ps_file(os.path.join(tool, "upload.ps1"))
         where = ["-State", self.state, "-StartupDir", self.startup] if self.windows else ["-System", self.rules]
