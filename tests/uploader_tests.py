@@ -4,19 +4,24 @@ on this computer that plays the form. Nothing reaches the internet, and nothing 
     python tests/run.py                     everything this computer and its PowerShell can run
     python tests/run.py sending combat      only these parts
 
-The parts: files, sending (tests 1 to 9), finding (10 to 18), combat (19 to 24), background (Windows: 25 to 34 and
-the file the part that stays writes), systems (a Mac and Linux: where the game and the notes are, what is asked),
-auto (a Mac and Linux: automatic sending, with stand-ins for the system's own tools, tests/stand_ins.py).
+The parts: files, sending (tests 1 to 9), finding (10 to 18), combat (19 to 24), places (51 to 62: the places where
+a creature that walks around was seen, and the program as it was released before, which git has to give),
+background (Windows: 25 to 34 and the file the part that stays writes), systems (a Mac and Linux: where the game and
+the notes are, what is asked), auto (a Mac and Linux: automatic sending, with stand-ins for the system's own tools,
+tests/stand_ins.py). Test 63, the places with the part that stays, is in "background" and in "auto".
 Windows' own rules need Windows; a Mac's and Linux' rules are run on every system, on made-up computers.
 """
 import datetime, io, os, plistlib, re, shutil, socket, subprocess, tempfile, threading, time, urllib.parse, zipfile
 
 import combat_log, combat_reader, harness, stand_ins
 from harness import (FIELD, PRIVATE, REAL, RULES, SRC, WINDOWS, Form, MadeUpPC, answers, check_request, check_runs, core, edition, end_all,
-                     env, made_up_blob, powershell, ps_command, ps_file, saved_file, scratch, serve, started_here, tool_copy)
+                     env, made_up_blob, made_up_places, powershell, ps_command, ps_file, saved_file, scratch, serve, started_here, tool_copy,
+                     walks_field)
 
-PARTS = ("files", "sending", "finding", "combat", "background", "systems", "auto")
+PARTS = ("files", "sending", "finding", "combat", "places", "background", "systems", "auto")
 MARK = combat_reader.MARK
+# the script as version 1.4.0 was released: the id git gives its text, and that text's SHA-256 fingerprint
+RELEASED_140 = ("123081ca747aab431cb93c0b9dcbd14969a28abe", "758d383f13610bce0952df551866a418dbd6a040a9cf73512ab33c80b63ad683")
 # the game folder on a made-up computer, and a second one
 GAME = {"Windows": "drives/D/Games/World of Warcraft/_forever_", "Mac": "Applications/World of Warcraft/_forever_",
         "Linux": "home/.wine/drive_c/Program Files (x86)/World of Warcraft/_forever_"}
@@ -843,6 +848,294 @@ def check_combat(r, rules):
         assert sum(v[i] for v in got[0].values()) == sum(v[i] for v in want.values()), "a growing log: field %d" % i
 
 
+def check_places(r, rules):
+    """The places where the player stood when a creature that walks around was in sight: the guide notes them from
+    its version 2.28.8 on and keeps them in a field of their own in its saved file ("uploadWalks"). They are sent only
+    after a yes that named them, apart from the quest data, and never by the program as it was released before
+    (tests 51 to 62).
+
+    Who is asked for the first time gets the one question, whose words name the quest data and the places. Who said
+    yes before the places were named is asked about them once: by hand only, and only when there are some. A run by
+    itself never asks. "Automatic sending on or off" changes the answer both ways."""
+    pid, digest, one = r.pid, r.digest, r.one
+    game = GAME[rules]
+    spots = made_up_places(pid)                                # two codes: as many as the guide ever makes of them
+    more = made_up_places(pid, sizes=(1500,), seed=20270102)   # other places, in one code
+    first = "a1b2c3"                                           # the digest the first of them come with
+    alone = "New with version 2.28.8 of the guide"             # how the words before the question about the places alone begin
+    assert not set(spots + more) & set(r.codes), "the made-up places are the made-up quest data"
+    # a yes to sending that 1.4.0 or older got, which knew nothing of the places; and the quest data went since
+    before = {"consent": "1", "auto": "0", "sent__" + pid: "%s %d" % (digest, time.time() - 86400)}
+
+    def field(digest_=first, codes_=None, **kw):
+        return walks_field(pid, digest_, spots if codes_ is None else codes_, **kw)
+
+    def pc(places=True, codes=one, **state):
+        """A made-up computer whose saved file has one code of quest data (codes None: no upload code) and the
+        places (places None: none). state: what its notes say."""
+        p = r.pc(rules)
+        save = p.game(game, pid, digest, codes, walks=field() if places is True else places)
+        if state:
+            p.remember(**state)
+        return p, save
+
+    def put(save, digest_=digest, codes_=one, **kw):
+        io.open(save, "w", encoding="utf-8", newline="").write(saved_file(pid, digest_, codes_, **kw))
+
+    def run(p, what, *args, code=0, **kw):
+        """One run. Gives what the window said, as one line, and the codes the form was sent, in their order."""
+        got, out, reqs = p.run(*args, **kw)
+        assert got == code, "%s: ended with %d and not with %d\n%s" % (what, got, code, out)
+        check_runs(p.runs, p.top, pid)
+        for q in reqs:
+            check_request(q, p.top)
+        return " ".join(out.split()), answers(reqs)
+
+    def placed(p):
+        return p.remembered().get("walks.sent." + pid, "").split(" ")[0]
+
+    def runs(p):
+        return io.open(p.runs, encoding="utf-8").read() if os.path.exists(p.runs) else ""
+
+    with r.case("tests 51 to 55"):
+        # 51. asked for the first time, with quest data and places in the saved file: the one question. What is said
+        #     before it names both, and says how the rest is sent without the places. A no sends nothing and keeps nothing.
+        p, save = pc()
+        out, sent = run(p, "test 51, the one question answered with no", "-Answer", "n")
+        for words in ("This sends the data the guide collected", "places too: where you stood when you saw a creature one of your quests wants",
+                      "up to 24 spots for each, without the time or the order", "These are places you have been.",
+                      "They go to the same form as the quest data, so count them as public.", "A yes below is a yes to them too.",
+                      'start "Automatic sending on or off", answer n to sending by itself and n to the places',
+                      "Ready: install %s, places for 3 creature(s), %d characters in 2 part(s)." % (pid, sum(len(c) for c in spots)), "Nothing was sent."):
+            assert words in out, "test 51: the window does not say %r:\n%s" % (words, out)
+        assert not sent and alone not in out and not [k for k in p.remembered() if k in ("consent", "walks")], "test 51, a no: %d request(s), %s" % (len(sent), p.remembered())
+
+        # 52. a yes: the quest data first, then the places, each code one answer to the form with nothing beside it.
+        #     Both answers are kept, and what went of the two is remembered apart.
+        out, sent = run(p, "test 52, the one question answered with yes", "-Answer", "yn")
+        mem = p.remembered()
+        assert sent == one + spots, "test 52: what went, and in which order: %d request(s)\n%s" % (len(sent), out)
+        assert mem.get("consent") == "1" and mem.get("walks") == "1" and mem.get("sent." + pid, "").split(" ")[0] == digest and placed(p) == first, "test 52, the notes: %s" % mem
+        assert not [k for k in mem if k.startswith(("part.", "walks.part."))] and alone not in out, \
+            "test 52: parts are kept of what is all sent, or the places were asked about a second time: %s\n%s" % (mem, out)
+        assert "Sent: install %s, places for 3 creature(s), 2 part(s). Thank you!" % pid in out and "| sent | 1 part(s), and places, 2 part(s)." in runs(p), \
+            "test 52, what is said: %s\n%s" % (runs(p), out)
+
+        # 53. nothing new: nothing goes, and nothing is asked
+        out, sent = run(p, "test 53, nothing new")
+        assert not sent and "Install %s: no new places since the last send." % pid in out and "Nothing to do now." in out, "test 53: %d request(s)\n%s" % (len(sent), out)
+
+        # 54. only the places are new: they go alone. Places that went before do not go a second time.
+        put(save, walks=field("b2c3d4", more, creatures=5))
+        out, sent = run(p, "test 54, only the places are new")
+        kept = p.remembered().get("walks.sent." + pid, "").split(" ")
+        assert sent == more and kept[:1] + kept[2:] == ["b2c3d4", first], "test 54: %d request(s), remembered %s\n%s" % (len(sent), kept, out)
+        assert "nothing new since the last send" in out and "places for 5 creature(s), 1 part(s)" in out and "| sent | Places, 1 part(s)." in runs(p), \
+            "test 54, what is said: %s\n%s" % (runs(p), out)
+        put(save, walks=field())
+        out, sent = run(p, "test 54, places that went before")
+        assert not sent and placed(p) == "b2c3d4", "test 54: places went a second time: %d request(s)\n%s" % (len(sent), out)
+
+        # 55. the form takes the first part of the places and refuses the second: the run fails, the places do not
+        #     count as sent, and the next run sends the part that is missing and no other
+        put(save, walks=field("c3d4e5"))
+        Form.plan[:] = [200, 500]
+        out, sent = run(p, "test 55, a part of the places refused", code=1)
+        mem = p.remembered()
+        assert sent == spots and "places: part 2 of 2 was not taken" in out and placed(p) == "b2c3d4" and len(mem.get("walks.part." + pid, "").split()) == 1, \
+            "test 55, a refused part: %s\n%s" % (mem, out)
+        assert "| FAILED | The places were not sent: the form answered 500." in runs(p), "test 55, the list of runs: %s" % runs(p)
+        out, sent = run(p, "test 55, the run after a refused part")
+        mem = p.remembered()
+        assert sent == spots[1:] and placed(p) == "c3d4e5" and not [k for k in mem if k.startswith("walks.part.")], \
+            "test 55, the run after a refused part: %d request(s), %s\n%s" % (len(sent), mem, out)
+
+    with r.case("tests 56 and 57"):
+        # 56. a yes that 1.4.0 or older got never named the places. Its player is asked about them once: by hand
+        #     only, and only when there are some to send. Enter alone is a no, and a no is not asked about again.
+        p, save = pc(places=None, **before)
+        out, sent = run(p, "test 56, no places in the saved file")
+        assert not sent and alone not in out and "walks" not in p.remembered(), "test 56, no places in the saved file: %s\n%s" % (p.remembered(), out)
+        p, save = pc(**before)
+        out, sent = run(p, "test 56, a run by itself", "-Auto")
+        assert not sent and out == "" and not [k for k in p.remembered() if k.startswith("walks")], "test 56, a run by itself: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        out, sent = run(p, "test 56, by hand, and nobody can answer")
+        assert not sent and alone in out and "places for 3 creature(s)" in out and "walks" not in p.remembered(), \
+            "test 56, a question nobody could answer: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        assert "| not sent | The places did not get a yes." in runs(p), "test 56, the list of runs: %s" % runs(p)
+        out, sent = run(p, "test 56, Enter alone", said="\n\n", launcher=True)
+        assert not sent and p.remembered().get("walks") == "0" and 'These places are not sent, and "Send my data" does not ask again.' in out, \
+            "test 56: Enter alone was not taken for a no: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        put(save, "111111", one, quests=901, walks=field("d4e5f6", more))
+        out, sent = run(p, "test 56, the run after a no")
+        assert sent == one and alone not in out and "no new places" not in out and not placed(p), "test 56, after a no: %d request(s)\n%s" % (len(sent), out)
+        p, save = pc(**before)
+        out, sent = run(p, "test 56, a yes to the places", "-Answer", "y")
+        assert sent == spots and alone in out and p.remembered().get("walks") == "1" and placed(p) == first, "test 56, a yes: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        assert 'Yes: these places are sent too. "Automatic sending on or off" stops that again.' in out and "| sent | Places, 2 part(s)." in runs(p), \
+            "test 56, what is said after a yes: %s\n%s" % (runs(p), out)
+        put(save, walks=field("b2c3d4", more))
+        out, sent = run(p, "test 56, the run after a yes")
+        assert sent == more and alone not in out, "test 56, after a yes: %d request(s)\n%s" % (len(sent), out)
+
+        # 57. a run by itself: with the yes to the places it sends them without a word, and not again within two
+        #     minutes of the last send. After a no it sends none.
+        p, save = pc(walks="1", **before)
+        out, sent = run(p, "test 57, by itself, with the yes", "-Auto")
+        assert sent == spots and out == "" and placed(p) == first and "| by itself | sent | Places, 2 part(s)." in runs(p), \
+            "test 57, by itself with the yes: %d request(s), %s\n%s" % (len(sent), runs(p), out)
+        put(save, walks=field("b2c3d4", more))
+        out, sent = run(p, "test 57, by itself, a moment after a send", "-Auto")
+        assert not sent and placed(p) == first, "test 57: places went by themselves a moment after a send: %d request(s)" % len(sent)
+        mem = p.remembered()
+        mem["walks.sent." + pid] = "%s %d" % (first, int(time.time()) - 600)
+        io.open(p.state, "w", encoding="ascii", newline="\r\n").write("".join("%s=%s\n" % kv for kv in sorted(mem.items())))
+        out, sent = run(p, "test 57, by itself, ten minutes after a send", "-Auto")
+        assert sent == more and placed(p) == "b2c3d4", "test 57, by itself ten minutes after a send: %d request(s), %s" % (len(sent), p.remembered())
+        p, save = pc(walks="0", **before)
+        out, sent = run(p, "test 57, by itself, after a no", "-Auto")
+        assert not sent and out == "" and p.remembered().get("walks") == "0" and not placed(p), "test 57, by itself after a no: %d request(s), %s" % (len(sent), p.remembered())
+
+    with r.case("test 58"):
+        # 58. "Automatic sending on or off" asks about the places as its third question, whether or not there are
+        #     some to send: a yes, a no (which also forgets parts that still waited), Enter alone, and no answer.
+        p, save = pc(**before)
+        out, sent = run(p, "test 58, a yes to the third question", "-Setup", "-Answer", "nny")
+        assert not sent and alone in out and "They go with the next send." in out and "So far your answer" not in out and p.remembered().get("walks") == "1", \
+            "test 58, a yes to the third question: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        out, sent = run(p, "test 58, the send after that yes")
+        assert sent == spots and alone not in out, "test 58, the send after a yes to the third question: %d request(s)\n%s" % (len(sent), out)
+        put(save, walks=field("c3d4e5"))
+        Form.plan[:] = [200, 500]
+        run(p, "test 58, a part of the places refused", code=1)
+        assert p.remembered().get("walks.part." + pid), "test 58: the part the form took is not kept: %s" % p.remembered()
+        out, sent = run(p, "test 58, a no to the third question", "-Setup", "-Answer", "nnn")
+        mem = p.remembered()
+        assert not sent and "So far your answer is yes." in out and mem.get("walks") == "0" and not [k for k in mem if k.startswith("walks.part.")], \
+            "test 58, a no to the third question: %s\n%s" % (mem, out)
+        out, sent = run(p, "test 58, the run after that no")
+        assert not sent and alone not in out, "test 58, the run after a no to the third question: %d request(s)\n%s" % (len(sent), out)
+        out, sent = run(p, "test 58, a yes after a no", "-Setup", "-Answer", "nny")
+        assert "So far your answer is no." in out and p.remembered().get("walks") == "1", "test 58, a yes after a no: %s\n%s" % (p.remembered(), out)
+        out, sent = run(p, "test 58, nobody answers the third question", "-Setup", "-Answer", "nn")
+        assert alone in out and p.remembered().get("walks") == "1", "test 58: a third question nobody answered changed the answer: %s" % p.remembered()
+        out, sent = run(p, "test 58, Enter alone at the third question", "-Setup", said="n\n\n\n")
+        assert not sent and p.remembered().get("walks") == "0", "test 58: Enter alone at the third question was not taken for a no: %s\n%s" % (p.remembered(), out)
+        # the one question is asked in this very window (nobody has said yes to sending yet): its words name the
+        # places, so the third question is left out
+        p, save = pc()
+        out, sent = run(p, "test 58, the one question in this window, a no", "-Setup", "-Answer", "ynn")
+        mem = p.remembered()
+        assert not sent and "A yes below is a yes to them too." in out and alone not in out and "consent" not in mem and "walks" not in mem, \
+            "test 58, the one question in this window, a no: %s\n%s" % (mem, out)
+        out, sent = run(p, "test 58, the one question in this window, a yes", "-Setup", "-Answer", "yy")
+        mem = p.remembered()
+        assert not sent and alone not in out and mem.get("consent") == "1" and mem.get("walks") == "1", "test 58, the one question in this window, a yes: %s\n%s" % (mem, out)
+        run(p, "test 58, switched off again", "-Setup", "-Answer", "n")
+        # the way that the words before the one question name, to send the rest without the places
+        p, save = pc()
+        out, sent = run(p, "test 58, a no to the places before anything was sent", "-Setup", "-Answer", "nnn")
+        mem = p.remembered()
+        assert not sent and alone in out and mem.get("walks") == "0" and "consent" not in mem, "test 58, a no to the places before anything was sent: %s\n%s" % (mem, out)
+        out, sent = run(p, "test 58, the one question after a no to the places", "-Answer", "yn")
+        mem = p.remembered()
+        assert sent == one and mem.get("consent") == "1" and mem.get("walks") == "0" and not placed(p), \
+            "test 58, the one question after a no to the places: %d request(s), %s\n%s" % (len(sent), mem, out)
+        assert "Not sent, because you said no to them: the places where you stood when you saw a creature that walks around." in out and \
+            "A yes below is a yes to them too." not in out and "places for 3 creature(s)" not in out, "test 58, what the one question says after a no to the places:\n" + out
+
+    with r.case("tests 59 to 61"):
+        # 59. the places alone in the saved file (the guide had nothing else to send, and left no upload code): with
+        #     their yes they go, and the run does not end at "no upload code"
+        p, save = pc(codes=None, walks="1", **before)
+        out, sent = run(p, "test 59, the places alone")
+        assert sent == spots and "No upload code in it." in out and "There is no upload code in the saved file yet" not in out and "| sent | Places, 2 part(s)." in runs(p), \
+            "test 59, the places alone: %d request(s), %s\n%s" % (len(sent), runs(p), out)
+        p, save = pc(codes=None)   # ... asked for the first time: the one question, and a yes sends them
+        out, sent = run(p, "test 59, the places alone and the one question, a no", "-Answer", "n")
+        assert not sent and "A yes below is a yes to them too." in out and "places for 3 creature(s)" in out and "consent" not in p.remembered(), \
+            "test 59, the places alone and a no: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        out, sent = run(p, "test 59, the places alone and the one question, a yes", "-Answer", "yn")
+        assert sent == spots and p.remembered().get("walks") == "1", "test 59, the places alone and a yes: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+        p, save = pc(codes=None, **before)   # ... a yes that 1.4.0 or older got, and a no to the places: nothing goes, and nothing has failed
+        out, sent = run(p, "test 59, the places alone and a no to them", "-Answer", "n")
+        assert not sent and p.remembered().get("walks") == "0" and "| not sent | The places did not get a yes." in runs(p), \
+            "test 59, the places alone and a no to them: %d request(s), %s, %s\n%s" % (len(sent), p.remembered(), runs(p), out)
+        p, save = pc(codes=None, **before)   # ... and by itself without their yes: nothing goes, nothing is kept, nothing has failed
+        out, sent = run(p, "test 59, the places alone, by itself, without their yes", "-Auto")
+        assert not sent and out == "" and "walks" not in p.remembered() and "FAILED" not in runs(p), \
+            "test 59, the places alone, by itself: %d request(s), %s, %s" % (len(sent), p.remembered(), runs(p))
+        put(save, "", None)   # neither an upload code nor places: as it always was
+        out, sent = run(p, "test 59, neither an upload code nor places", code=2)
+        assert not sent and "There is no upload code in the saved file yet" in out, "test 59, neither an upload code nor places:\n" + out
+
+        # 60. places that cannot be trusted: nothing of them goes, nothing is asked, and the quest data goes as
+        #     ever. Each with the places after the upload code and before it.
+        p, save = pc(walks="1", **before)
+        shapes = [("a code that was cut short", field(codes_=[spots[0][:-40]]), "a code in the saved file is cut short"),
+                  ("a code of another install", field(codes_=["JLG1.abcdef.123456.5.AAAAA"]), "a code in the saved file names another install"),
+                  ("more codes than the guide makes of them", field(codes_=made_up_places(pid, sizes=(500, 500, 500))), "the saved file holds too many codes"),
+                  ("a code too long for the form", field(codes_=made_up_places(pid, sizes=(32001,))), "a code in the saved file is too long for the form"),
+                  ("no code at all", field(codes_=[]), "the saved file holds no whole code"),
+                  ("a kind this program does not know", field(v=2), "they are of a kind this program does not know"),
+                  ("another install than the upload code's", walks_field("0f0f0f", first, made_up_places("0f0f0f", sizes=(700,))),
+                   "they name another install than the upload code beside them")]
+        for i, (what, lines, why) in enumerate(shapes):
+            for ahead in (False, True):
+                d = "%06x" % (0x600000 + 2 * i + ahead)
+                put(save, d, one, quests=950 + i, walks=lines, walks_first=ahead)
+                out, sent = run(p, "test 60, %s" % what)
+                assert sent == one and "Skipped, the places in it: " + why in out and alone not in out and not placed(p) and \
+                    p.remembered().get("sent." + pid, "").split(" ")[0] == d and not [k for k in p.remembered() if k.startswith("walks.part.")], \
+                    "test 60, %s (the places %s the upload code): %d request(s), %s\n%s" % (what, "before" if ahead else "after", len(sent), p.remembered(), out)
+        # the file ends inside the places (the game is still writing it): they are left alone, the quest data goes
+        whole = saved_file(pid, "6f0001", one, quests=990, walks=field())
+        io.open(save, "w", encoding="utf-8", newline="").write(whole[:whole.index('["uploadWalks"]') + 200])
+        out, sent = run(p, "test 60, a file that ends inside the places")
+        assert sent == one and "Skipped, the places in it: the saved file ends in the middle of the code" in out and not placed(p), \
+            "test 60, a file that ends inside the places: %d request(s)\n%s" % (len(sent), out)
+        # an upload code that cannot be trusted: the places beside it are not looked at either, and nothing goes
+        put(save, "6f0002", [one[0][:-40]], walks=field())
+        out, sent = run(p, "test 60, an upload code that was cut short, with places beside it", code=2)
+        assert not sent and "cut short" in out and not placed(p), "test 60, an upload code that was cut short, with places beside it: %d request(s)\n%s" % (len(sent), out)
+
+        # 61. the same install in two game folders: only its newer places count, as with the quest data
+        #     (the second folder is one the checks of each system show to be found: a usual place)
+        second = {"Windows": "drives/C/World of Warcraft/_forever_", "Mac": "Users/Shared/World of Warcraft/_forever_",
+                  "Linux": "home/Games/world-of-warcraft/drive_c/Program Files (x86)/World of Warcraft/_forever_"}[rules]
+        p, save = pc(walks="1", **before)
+        p.game(second, pid, digest, one, walks=field("e5f6a7", more, at=1765700000 + 500))
+        out, sent = run(p, "test 61, the same install in two game folders")
+        assert sent == more and placed(p) == "e5f6a7" and out.count("Saved file of the guide:") == 2, "test 61, two game folders: %d request(s), %s\n%s" % (len(sent), p.remembered(), out)
+
+    with r.case("test 62"):
+        # 62. the program as it was released before (1.4.0), which knows nothing of the places: taken from this
+        #     repository's own history, and run on saved files of the guide's 2.28.8. It sends the upload code and
+        #     nothing of the places, wherever they stand in the file, and ends at "no upload code" when they stand
+        #     alone. Lines about the places that a newer version left in the notes are kept by it as they are.
+        #     (Where git cannot give that program, this fails and says so: it is never passed by.)
+        old = harness.released(*RELEASED_140)
+        assert re.search(r"(?m)^\$Version = '1\.4\.0'\r?$", old) and "uploadWalks" not in old, "test 62: what git gave is not version 1.4.0 of the program"
+        left = {"walks": "1", "walks__sent__" + pid: "000000 1", "walks__part__" + pid: "abcdef.100"}
+        for what, text, want, code in (("the places after the upload code", saved_file(pid, digest, one, walks=field()), one, 0),
+                                       ("the places before the upload code", saved_file(pid, digest, one, walks=field(), walks_first=True), one, 0),
+                                       ("the places alone", saved_file(pid, digest, None, walks=field()), [], 2)):
+            p = r.pc(rules)
+            io.open(os.path.join(p.tool, "upload.ps1"), "w", encoding="ascii", newline="").write(old)
+            save = p.game(game, pid, digest, one)
+            io.open(save, "w", encoding="utf-8", newline="").write(text)
+            p.remember(consent="1", auto="0", **left)
+            for how, args, wanted in (("by hand", (), want), ("by itself", ("-Auto",), [])):
+                got, out, reqs = p.run(*args)
+                for q in reqs:
+                    check_request(q, p.top)
+                assert got == code and answers(reqs) == wanted, "test 62, version 1.4.0, %s, %s: ended with %d, %d request(s)\n%s" % (what, how, got, len(reqs), out)
+            mem = p.remembered()
+            assert mem.get("walks") == "1" and mem.get("walks.sent." + pid) == "000000 1" and mem.get("walks.part." + pid) == "abcdef.100", \
+                "test 62, version 1.4.0, %s: the lines of the notes it does not know were not kept: %s" % (what, mem)
+    return "version 1.4.0, as git has it, sends nothing of them"
+
+
 def check_background(r):
     """Windows: with automatic sending on, one process stays, watches the saved file and sends when the game wrote it
     (tests 25 to 34, and 47 and 48: nothing is sent, and no run is started, before the yes to sending itself; and 50:
@@ -1492,6 +1785,69 @@ def check_background(r):
         else:
             linked = "a link in the copy's place too"
         copied = "; ".join(sorted(made)) + "; " + linked
+
+        # 63. the places where a creature that walks around was seen (the guide's 2.28.8), with the part that stays.
+        #     With the yes to them they go by themselves after a save, after the quest data, and alone when only they
+        #     are new. After a no none goes. Without a line about them in the notes (the yes that 1.4.0 or older got)
+        #     none goes either, nothing is asked, and no run is started again and again for what may not be sent.
+        spots, more = made_up_places(pid), made_up_places(pid, sizes=(1500,), seed=20270102)
+        placed = lambda: p.remembered().get("walks.sent." + pid, "").split(" ")[0]
+        about = lambda: sorted(k for k in p.remembered() if k.startswith("walks"))
+
+        def off(what):
+            n = stays(p)["pid"]
+            code, out, reqs = p.run("-Setup", "-Answer", "nn")
+            assert code == 0 and "nothing of it is running" in out and not stays(p), "test 63, %s, switched off: %d\n%s" % (what, code, out)
+            until("test 63, %s: its process ends" % what, lambda: not alive(n))
+
+        p = pc(consent="1", auto="1", walks="1", **{"sent__" + pid: "%s 1" % digest})
+        p.save(digest)
+        code, out, reqs = p.run("-Auto", launcher=True)   # as at sign-in
+        assert code == 0 and out.strip() == "", "test 63, sign-in: %d %r" % (code, out)
+        until("test 63: it stays", lambda: stays(p))
+        idle()
+        Form.seen[:] = []
+        p.save("eeee01", quests=901, walks=walks_field(pid, "f0f0f1", spots))
+        until("test 63: the quest data and the places of a save are sent by themselves", lambda: sent_digest() == "eeee01" and placed() == "f0f0f1")
+        idle()
+        assert answers(Form.seen) == one + spots, "test 63: what went for a save with places, and in which order: %d request(s)" % sends()
+        time.sleep(6)
+        Form.seen[:] = []
+        p.save("eeee01", quests=901, walks=walks_field(pid, "f0f0f2", more))
+        until("test 63: places that are new by themselves are sent", lambda: placed() == "f0f0f2")
+        idle()
+        assert answers(Form.seen) == more and sent_digest() == "eeee01", "test 63: what went when only the places were new: %d request(s)" % sends()
+        off("with the yes to the places")
+
+        p = pc(consent="1", auto="1", walks="0", **{"sent__" + pid: "%s 1" % digest})   # after a no to the places
+        p.save(digest, walks=walks_field(pid, "f0f0f3", spots))
+        p.run("-Auto", launcher=True)
+        until("test 63, after a no: it stays", lambda: stays(p))
+        idle()
+        p.save("eeee02", quests=902, walks=walks_field(pid, "f0f0f4", more))
+        until("test 63, after a no: the quest data of a save is sent", lambda: sent_digest() == "eeee02")
+        idle()
+        looks(2)
+        assert answers(Form.seen) == one and about() == ["walks"] and p.remembered().get("walks") == "0", \
+            "test 63, after a no to the places: %d request(s), the notes say %s" % (sends(), p.remembered())
+        off("after a no to the places")
+
+        p = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})   # the yes that 1.4.0 or older got: no line about the places
+        p.save(digest, walks=walks_field(pid, "f0f0f5", spots))
+        p.run("-Auto", launcher=True)
+        until("test 63, without a line about the places: it stays", lambda: stays(p))
+        idle()
+        seen_at = p.remembered().get("autoseen")   # (every run that is started by itself writes the second it ran in)
+        looks(4)
+        assert not Form.seen and not about() and p.remembered().get("autoseen") == seen_at, \
+            "test 63, without a line about the places: %d request(s), the notes say %s, and a run by itself was started at %s and at %s" % (
+                sends(), p.remembered(), seen_at, p.remembered().get("autoseen"))
+        p.save("eeee03", quests=903, walks=walks_field(pid, "f0f0f5", spots))
+        until("test 63, without a line about the places: the quest data of a save is sent", lambda: sent_digest() == "eeee03")
+        idle()
+        looks(2)
+        assert answers(Form.seen) == one and not about(), "test 63, without a line about the places: %d request(s), the notes say %s" % (sends(), p.remembered())
+        off("without a line about the places")
 
         # 34. the program on a network folder (this PC's own, by its network name, where Windows allows that)
         p = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
@@ -2217,6 +2573,66 @@ def check_auto(r, rules):
             s.idle()
             assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 49: not switched off")
             s.gone(n, "test 49, switched off")
+
+        with r.case("test 63"):
+            # 63. the places where a creature that walks around was seen (the guide's 2.28.8), with the part that
+            #     stays. With the yes to them they go by themselves after a save, after the quest data, and alone when
+            #     only they are new. After a no none goes. Without a line about them in the notes (the yes that 1.4.0
+            #     got) none goes either, nothing is asked, and no run is started again and again for them.
+            spots, more = made_up_places(pid), made_up_places(pid, sizes=(1500,), seed=20270102)
+            placed = lambda: p.remembered().get("walks.sent." + pid, "").split(" ")[0]
+            about = lambda: sorted(k for k in p.remembered() if k.startswith("walks"))
+
+            def on(what, places, **state):
+                """A made-up computer with automatic sending switched on and its part that stays idle. places: whether
+                the saved file has places from the start. state: what the notes say besides the yes to sending."""
+                q, t = pc(consent="1", **dict({"sent__" + pid: "%s 1" % digest}, **state))
+                q.save(digest, **({"walks": walks_field(pid, "f0f0f0", spots)} if places else {}))
+                assert "It is running now" in q.run("-Setup", "-Answer", "yn")[1], t.told("test 63, %s: not switched on" % what)
+                t.idle()
+                Form.seen[:] = []
+                return q, t
+
+            def off(what):
+                n = s.pid()
+                assert "nothing of it is running" in p.run("-Setup", "-Answer", "nn")[1], s.told("test 63, %s: not switched off" % what)
+                s.gone(n, "test 63, %s, switched off" % what)
+
+            p, s = on("with the yes to the places", False, walks="1")
+            p.save("eeee01", quests=901, walks=walks_field(pid, "f0f0f1", spots))
+            s.until("test 63: the quest data and the places of a save are sent by themselves", lambda: sent_digest() == "eeee01" and placed() == "f0f0f1")
+            s.idle()
+            assert answers(Form.seen) == one + spots, s.told("test 63: what went for a save with places, and in which order: %d request(s)" % sends())
+            for q in Form.seen:
+                check_request(q, p.top)
+            time.sleep(6)
+            Form.seen[:] = []
+            p.save("eeee01", quests=901, walks=walks_field(pid, "f0f0f2", more))
+            s.until("test 63: places that are new by themselves are sent", lambda: placed() == "f0f0f2")
+            s.idle()
+            assert answers(Form.seen) == more and sent_digest() == "eeee01", s.told("test 63: what went when only the places were new: %d request(s)" % sends())
+            off("with the yes to the places")
+
+            p, s = on("after a no to the places", True, walks="0")
+            p.save("eeee02", quests=902, walks=walks_field(pid, "f0f0f4", more))
+            s.until("test 63, after a no to the places: the quest data of a save is sent", lambda: sent_digest() == "eeee02")
+            s.idle()
+            s.looks(2)
+            assert answers(Form.seen) == one and about() == ["walks"] and p.remembered().get("walks") == "0", \
+                s.told("test 63, after a no to the places: %d request(s)" % sends())
+            off("after a no to the places")
+
+            p, s = on("without a line about the places", True)
+            seen_at = p.remembered().get("autoseen")   # (every run that is started by itself writes the second it ran in)
+            s.looks(4)
+            assert not Form.seen and not about() and p.remembered().get("autoseen") == seen_at, \
+                s.told("test 63, without a line about the places: %d request(s), and a run by itself was started at %s and at %s" % (sends(), seen_at, p.remembered().get("autoseen")))
+            p.save("eeee03", quests=903, walks=walks_field(pid, "f0f0f0", spots))
+            s.until("test 63, without a line about the places: the quest data of a save is sent", lambda: sent_digest() == "eeee03")
+            s.idle()
+            s.looks(2)
+            assert answers(Form.seen) == one and not about(), s.told("test 63, without a line about the places: %d request(s)" % sends())
+            off("without a line about the places")
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()
@@ -2763,6 +3179,8 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
             part("systems", "other letters in folder names, Windows", check_letters, r, "Windows")
         for x in play:
             part("combat", "combat numbers, %s" % x, check_combat, r, x)
+        for x in play:
+            part("places", "the places where a creature that walks around was seen, %s" % x, check_places, r, x)
         if "Mac" in play:
             part("systems", "a Mac's folders, questions and notes", check_mac, r)
         if "Linux" in play:

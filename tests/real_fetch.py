@@ -99,7 +99,7 @@ def check():
         ran(out, "the next start")
 
         # the tests of the script itself, with this PowerShell
-        parts = ["files", "sending", "combat", "systems", "auto"]
+        parts = ["files", "sending", "combat", "places", "systems", "auto"]
         if not shutil.which("pwsh"):   # this machine has no PowerShell of its own: the system's own tools start the fetched one
             parts.append("real-auto")
         again = subprocess.run([sys.executable, os.path.join(HERE, "run.py")] + parts,

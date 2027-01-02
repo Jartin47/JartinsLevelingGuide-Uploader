@@ -12,7 +12,7 @@ sending on GitHub's test machines, where no game is and nobody signs in. If you 
 good or bad, in the [issues](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/issues).
 
 ## Get it
-1. Download `JartinsLevelingGuide-Uploader-1.4.0.zip` from the
+1. Download `JartinsLevelingGuide-Uploader-1.4.1.zip` from the
    [latest release](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/releases/latest) and unzip it
    (on Windows: right-click it, **Extract All**).
 2. Put the folder anywhere you like: your Desktop, your Documents, the game folder, another drive. The program
@@ -30,8 +30,9 @@ good or bad, in the [issues](https://github.com/Jartin47/JartinsLevelingGuide-Up
 3. The first time it says what it is about to send and asks. If it finds a combat log, it asks whether to send
    numbers from it too (damage, hits, misses, by spell and creature; no names). Then it asks whether to send by
    itself after you play.
-4. **Automatic sending on or off** asks the last two questions again, whenever you like, with nothing to type but
-   y or n: a double-click on Windows, `Automatic sending on or off.command` on a Mac, and
+4. **Automatic sending on or off** asks three questions again, whenever you like, with nothing to type but y or n:
+   sending by itself, the combat numbers, and the places where you saw a creature that walks around (see "What is
+   new in 1.4.1"). It is a double-click on Windows, `Automatic sending on or off.command` on a Mac, and
    `sh "Automatic sending on or off.sh"` on Linux.
 
 ## Automatic sending
@@ -89,6 +90,25 @@ what to delete by hand if the folder went first.
 - `tests` holds the program's tests. They run at every push on Windows, on a Mac and on Linux
   (`.github/workflows/tests.yml`), with made-up game folders and a stand-in for the form. `python tests/run.py`
   runs them on your own computer. They are not in a release's zip.
+
+## What is new in 1.4.1
+- From its version 2.28.8 on the guide notes where you stood when you saw a creature one of your quests wants and
+  whose way the guide does not know: the creature's name and number and up to 24 spots for each, without the time
+  or the order. The author works out the creature's way from them, so that the arrow can lead along it.
+- These spots say where you have been, so the program sends them only after a yes that named them:
+  - If you use the program for the first time, its one question "Send it?" is for the quest data and for these
+    places, and what it says before the question names both.
+  - If you said yes with 1.4.0 or older, that yes does not count for them. **Send my data** asks once more, about
+    the places alone, the first time it finds some. Enter alone is a no, and with a no everything else is sent as
+    before. Automatic sending never asks, and sends none before that yes.
+  - **Automatic sending on or off** asks about them as its last question, so you can change your mind either way.
+- 1.4.0 and older never send these places: the guide keeps them apart from the code those versions read.
+- Nothing else is new in what is sent. `README.txt` says all of it under "The places where you saw a creature that
+  walks around", and its part "Stopping" is now called "Changing your mind".
+- `README.txt` now also says that on Linux PowerShell may write this program's text (never your data) into the
+  system's journal when it starts.
+- The tests have a part "places". It also runs version 1.4.0 as it was released, which git has to give from this
+  repository's history, so the workflow now fetches that history with the commit.
 
 ## What is new in 1.4.0
 - It runs on a Mac and on Linux, with everything it does on Windows: sending by hand, the combat numbers, and

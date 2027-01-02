@@ -9,6 +9,12 @@
 # guide passed to yours in game, each under a random install id.
 # What it does not hold: character names, account names, chat, gear, gold, passwords or where you have been.
 #
+# With a yes that names them, from the guide's version 2.28.8 on, it also sends the places: where the player stood
+# when a creature one of their quests wants was in sight and the guide does not know the way it walks (its name and
+# number, up to 24 spots for each, without the time or the order). They are the player's own and say where the
+# player has been, so a yes that was given before they were named is never taken for them. The guide leaves them as
+# codes of their own, in a field of its own in its saved file: see "the places" below.
+#
 # With a yes of its own it also sends numbers from the game's combat log: damage, hits, misses, by spell and creature.
 # No names, and never a line of the log. What exactly: see "the combat log: numbers only" below, and the file
 # "combat-numbers-last-sent.txt" that is written beside this script after each send.
@@ -50,7 +56,7 @@ param(
   [string]$Pace = ''        # for the tests: the five times of the background part; without it a test gets none
 )
 
-$Version = '1.4.0'
+$Version = '1.4.1'
 
 # ---------------------------------------------------------------- which system this is
 # The one place that tells the systems apart. Windows PowerShell 5.1 runs on Windows only and has no $IsMacOS or
@@ -78,6 +84,7 @@ $FormField = 'entry.659937563'
 
 $MaxCode = 32000          # the guide makes codes of 30,000 characters at most: the form refuses an answer past about 32,700
 $MaxParts = 100
+$MaxPlaces = 2            # ... and of the places it makes two codes at most (see "the places")
 $LookEvery = 45           # the background part: seconds between two looks at the saved file's time and size,
 $StepEvery = 5            #   ... while it waits for the game to finish writing,
 $StillFor = 10            #   ... the file has to stand still before it is read,
@@ -128,6 +135,7 @@ $script:CopySaid = ''     # Windows: what became of the copy on this PC when aut
 $script:CopyLater = $false   # Windows: that copy is left for later, since the part that stays was still busy (see End-Copy)
 $script:Kept = $true      # whether the state file could be written
 $script:NoAnswer = $false # whether the last question got no answer at all
+$script:AskedFirst = $false   # -Setup: whether this window has asked the one question without whose yes nothing is sent
 if ($Watch -or $Watched) { $Auto = $true }
 
 function Say([string]$text) { if (-not $Auto) { Write-Host $text } }
@@ -649,9 +657,12 @@ function Read-Shared([string]$path) {
 
 # The codes the guide left in one saved file: $null when there are none, a table with "bad" set when what is
 # there cannot be trusted (the file was cut short, or is not the guide's), else install id, digest and codes.
-function Read-Staged([string]$path) {
+# $name: the field they are in. "uploadCode" is the quest data. "uploadWalks" is the places (see "the places"): the
+# same form, two codes at most, and "creatures" where the other has "quests". Each is found by its own name and read
+# to where its own braces balance, so nothing of one is ever taken for the other.
+function Read-Staged([string]$path, [string]$name = 'uploadCode') {
   try { $text = Read-Shared $path } catch { return @{ bad = 'it could not be read, another program is using it'; again = $true } }
-  $key = '["uploadCode"] = {'
+  $key = '["' + $name + '"] = {'
   $at = $text.IndexOf($key, [System.StringComparison]::Ordinal)
   if ($at -lt 0) { return $null }
   # The table ends where its braces balance. The strings in it are codes, hex digits and numbers: none holds a brace.
@@ -667,8 +678,10 @@ function Read-Staged([string]$path) {
   $install = [regex]::Match($block, '\["pid"\] = "([0-9a-f]{6})"').Groups[1].Value
   $digest = [regex]::Match($block, '\["digest"\] = "([0-9a-f]{6})"').Groups[1].Value
   $quests = [regex]::Match($block, '\["quests"\] = (\d{1,7})').Groups[1].Value
+  $creatures = [regex]::Match($block, '\["creatures"\] = (\d{1,7})').Groups[1].Value
   $made = [double]('0' + [regex]::Match($block, '\["at"\] = (\d{1,11})').Groups[1].Value)
   if ($install -eq '' -or $digest -eq '' -or -not [regex]::IsMatch($block, '\["v"\] = 1,')) {
+    if ($name -ne 'uploadCode') { return @{ bad = 'they are of a kind this program does not know (look for a newer version of it)' } }
     return @{ bad = 'the upload code in the saved file is not one this program knows' }
   }
   $codes = @()
@@ -682,16 +695,18 @@ function Read-Staged([string]$path) {
     $size += $code.Length
   }
   if ($codes.Count -eq 0) { return @{ bad = 'the saved file holds no whole code' } }
-  if ($codes.Count -gt $MaxParts) { return @{ bad = 'the saved file holds too many codes' } }
-  return @{ install = $install; digest = $digest; quests = $quests; codes = $codes; size = $size; made = $made }
+  $most = $MaxParts
+  if ($name -ne 'uploadCode') { $most = $MaxPlaces }
+  if ($codes.Count -gt $most) { return @{ bad = 'the saved file holds too many codes' } }
+  return @{ install = $install; digest = $digest; quests = $quests; creatures = $creatures; codes = $codes; size = $size; made = $made }
 }
 
 # The game may be writing the file at this moment: what could not be read whole is read again a little later.
-function Read-StagedPatiently([string]$path) {
-  $s = Read-Staged $path
+function Read-StagedPatiently([string]$path, [string]$name = 'uploadCode') {
+  $s = Read-Staged $path $name
   for ($try = 0; $try -lt 2 -and $s -and $s.ContainsKey('again'); $try++) {
     Start-Sleep -Milliseconds 1500
-    $s = Read-Staged $path
+    $s = Read-Staged $path $name
   }
   return $s
 }
@@ -1377,6 +1392,108 @@ function Do-Combat($state) {
   return $result
 }
 
+# ---------------------------------------------------------------- the places
+# From its version 2.28.8 on the guide notes where the player stood when a creature one of their quests wants was in
+# sight and the guide does not know the way it walks: the creature's name and number and up to 24 spots for each,
+# without the time or the order. It leaves them in its saved file as codes of their own, in the field "uploadWalks"
+# and never in "uploadCode": a version of this program that knows nothing of them (1.4.0 and older) reads that one
+# field, and so never sends them.
+# They say where the player has been, so they go only after a yes that named them. That yes is a line of its own in
+# the notes, "walks": 1 yes, 0 no, no line while nobody was asked.
+#   - Who is asked for the first time gets the one question for the quest data and the places, and its words name
+#     both (Tell-Sending). A yes sets both lines.
+#   - Who said yes with a version that knew nothing of the places is asked about them once (Ask-Walks): by hand only,
+#     and only when there are places to send. Enter alone is a no. A run by itself never asks, and sends none
+#     without that yes.
+#   - "Automatic sending on or off" asks again, both ways.
+# What was sent of them is remembered apart from the quest data: "walks.sent.<install>" and "walks.part.<install>",
+# kept as "sent.<install>" and "part.<install>" are. None of these lines begins with "sent." or "part.": an older
+# version that finds them in the notes keeps them and must not take them for its own, least of all for something
+# that still waits to be sent.
+function Tell-Walks {
+  Say ''
+  Say 'New with version 2.28.8 of the guide: some creatures your quests want walk around, and the guide does'
+  Say 'not know their way. So it notes where you stood when you saw one: the creature''s name and number and'
+  Say 'up to 24 spots for each, without the time or the order. These are places you have been. They go to'
+  Say 'the same form as the quest data, so count them as public.'
+}
+
+function Places-Of($w) {   # "places for 3 creature(s)"
+  if ([string]$w['creatures'] -eq '') { return 'places' }
+  return 'places for ' + $w['creatures'] + ' creature(s)'
+}
+
+function Ready-Places($w) {
+  Say ('Ready: install ' + $w['install'] + ', ' + (Places-Of $w) + ', ' + $w['size'] + ' characters in ' + $w['codes'].Count + ' part(s).')
+}
+
+# Asks. Enter alone is a no. "Automatic sending on or off" asks again. $ready: the places that wait for the answer.
+function Ask-Walks($state, $ready = @()) {
+  Tell-Walks
+  foreach ($w in $ready) { Ready-Places $w }
+  if ($Setup -and $state['walks'] -eq '1') { Say 'So far your answer is yes.' }
+  if ($Setup -and $state['walks'] -eq '0') { Say 'So far your answer is no.' }
+  $again = '"Automatic sending on or off"'
+  if (Ask 'Send these places where you stood too?' 'n') {
+    $state['walks'] = '1'
+    Say ('Yes: these places are sent too. ' + $again + ' stops that again.')
+    if ($Setup) { Say 'They go with the next send.' }
+  } elseif (-not $script:NoAnswer) {
+    $state['walks'] = '0'
+    foreach ($k in @($state.Keys | Where-Object { $_ -like 'walks.part.*' })) { $state.Remove($k) }
+    Say ('These places are not sent, and "Send my data" does not ask again. ' + $again + ' asks')
+    Say 'again, should you change your mind.'
+  }
+}
+
+# The places in a run, after the quest data: asks for their yes when nobody was asked yet (by hand only), and sends
+# them. Gives 'sent', 'FAILED' or '' (none went), with $script:WalksWhy as the words for it.
+function Do-Walks($state, $todo) {
+  $script:WalksWhy = ''
+  $todo = @($todo | Where-Object { $null -ne $_ })
+  if ($todo.Count -eq 0 -or $state['consent'] -ne '1' -or $state['walks'] -eq '0') { return '' }
+  if ($state['walks'] -ne '1') {
+    if ($Auto) { return '' }
+    Ask-Walks $state $todo
+    Write-State $statePath $state
+    if ($state['walks'] -ne '1') { return '' }
+  }
+  if (-not $script:Kept) { $script:WalksWhy = 'what is sent could not be remembered'; return 'FAILED' }   # else the same would go again and again
+  $result = 'sent'
+  $parts = 0
+  foreach ($w in $todo) {
+    $partKey = 'walks.part.' + $w['install']
+    $taken = @(([string]$state[$partKey]).Split(' ') | Where-Object { $_ })
+    $ok = $true
+    $n = 0
+    foreach ($code in $w['codes']) {
+      $n++
+      $sum = $code.Split('.')[2] + '.' + $code.Split('.')[3]   # a code's own checksum and length
+      if ($taken -contains $sum) { continue }
+      if (-not (Send-Code $url $fld $code)) {
+        $ok = $false
+        Say ('Install ' + $w['install'] + ', places: part ' + $n + ' of ' + $w['codes'].Count + ' was not taken (' + $script:Why + ').')
+        break
+      }
+      $parts++
+      $taken += $sum
+      $state[$partKey] = $taken -join ' '
+      Write-State $statePath $state
+    }
+    if ($ok) {
+      $state['walks.sent.' + $w['install']] = (@($w['digest'], $now) + @($w['before'] | Select-Object -First 4)) -join ' '
+      $state.Remove($partKey)
+      Write-State $statePath $state
+      Say ('Sent: install ' + $w['install'] + ', ' + (Places-Of $w) + ', ' + $w['codes'].Count + ' part(s). Thank you!')
+    } else {
+      $result = 'FAILED'
+      $script:WalksWhy = $script:WhyKept
+    }
+  }
+  if ($result -eq 'sent') { $script:WalksWhy = [string]$parts + ' part(s)' }
+  return $result
+}
+
 # ---------------------------------------------------------------- sending
 # Right after sign-in the internet is often not there yet: wait for it, two minutes at most. (Where the internet
 # goes through a proxy this look finds nothing and the send is tried all the same.)
@@ -1957,8 +2074,10 @@ function Tell-Idle($state) {
   Say ''
 }
 
-# What is sent and where it goes: said before the one question without whose yes nothing is ever sent.
-function Tell-Sending([string]$hostName) {
+# What is sent and where it goes: said before the one question without whose yes nothing is ever sent. That question
+# is for the quest data and for the places (see "the places"), so these words name both. $walks: what the notes say
+# about the places; after a no to them ('0') the words say that they are not sent, and the yes is not one to them.
+function Tell-Sending([string]$hostName, [string]$walks = '') {
   $at = ''
   if ($hostName -ne '') { $at = ' at ' + $hostName }
   Say 'This sends the data the guide collected to the guide''s author, to make the guide better for everyone:'
@@ -1966,6 +2085,18 @@ function Tell-Sending([string]$hostName) {
   Say 'map placement, dungeon drops, and with newer versions of the guide innkeepers and where you picked up a'
   Say 'quest whose giver the game does not name. Yours, and what other copies of the guide passed to yours in'
   Say 'game, under random install ids. No character names, account names, chat, gear or passwords.'
+  Say ''
+  if ($walks -eq '0') {
+    Say 'Not sent, because you said no to them: the places where you stood when you saw a creature that walks'
+    Say 'around. "Automatic sending on or off" asks again.'
+  } else {
+    Say 'With version 2.28.8 of the guide or newer, places too: where you stood when you saw a creature one of'
+    Say 'your quests wants and whose way the guide does not know (its name and number, up to 24 spots for each,'
+    Say 'without the time or the order). These are places you have been. They go to the same form as the quest'
+    Say 'data, so count them as public. A yes below is a yes to them too.'
+    Say 'To send the rest without them: answer n here. Then start "Automatic sending on or off", answer n to'
+    Say 'sending by itself and n to the places, and start "Send my data" again.'
+  }
   Say ''
   Say ('It goes to a form' + $at + ' that the author owns. The answers are kept in a sheet that can be read')
   Say 'by anyone who has its address, so count the data as public. The site sees your internet address, as any'
@@ -2036,9 +2167,10 @@ function Ask-AutoStart($state) {
     # send. Whoever switches automatic sending on before that is asked here: else the part that stays would have
     # nothing it may send, and the player would never be told.
     if ($state['consent'] -ne '1') {
+      $script:AskedFirst = $true   # its words name the places: this window does not ask about them once more (see -Setup)
       Say ''
       Say 'Before it can send by itself, the one question this program asks before it sends anything:'
-      Tell-Sending (Form-Host)
+      Tell-Sending (Form-Host) ([string]$state['walks'])
       if (-not (Ask 'Send it, whenever the guide has something new?')) {
         if ($state['auto'] -eq '1' -or (Read-Watch)) { End-AutoStart $state | Out-Null; Tell-Copy }   # what was set up without that yes goes
         # ("auto" goes from the notes, so that "Send my data" asks about automatic sending again. Not while a part
@@ -2050,6 +2182,7 @@ function Ask-AutoStart($state) {
         return
       }
       $state['consent'] = '1'
+      if ($state['walks'] -ne '0') { $state['walks'] = '1' }   # the one question is for both: its words named the places
       Write-State $statePath $state
     }
     Choose-Home $state
@@ -2243,7 +2376,7 @@ function Sign-Of($files) {
 function Last-Sent($state) {   # when anything was last sent from this PC, 0 for never
   $last = 0
   foreach ($k in $state.Keys) {
-    if ($k -like 'sent.*' -or $k -eq 'combat.sent') {
+    if ($k -like 'sent.*' -or $k -eq 'combat.sent' -or $k -like 'walks.sent.*') {
       $t = 0
       $words = ([string]$state[$k]).Split(' ')
       if ([int]::TryParse($words[[Math]::Min(1, $words.Length - 1)], [ref]$t) -and $t -gt $last) { $last = $t }
@@ -2336,7 +2469,7 @@ function Run-Watch {
       $saved = Sign-Of @(All-Saves)
       if ($saved -ne $seen -or $still -gt $t) { if ($seen -ne '') { $next = 0 }; $seen = $saved; $still = $t }
       $new = $saved -ne '' -and $saved -ne $s['saves.done']
-      $left = $fails -gt 0 -or @($s.Keys | Where-Object { $_ -like 'combat.todo.*' -or $_ -like 'part.*' }).Count -gt 0   # something the form did not take yet
+      $left = $fails -gt 0 -or @($s.Keys | Where-Object { $_ -like 'combat.todo.*' -or $_ -like 'part.*' -or $_ -like 'walks.part.*' }).Count -gt 0   # something the form did not take yet
       $last = Last-Sent $s
       if ($last -gt $t) { $last = 0 }               # the clock was set back
       if ($next - $t -gt 3600) { $next = 0 }
@@ -2701,6 +2834,9 @@ if ($Setup) {
   Keep-Folder $st
   Ask-AutoStart $st
   Ask-Numbers $st
+  # The places: asked about here whether or not there are some to send, so that the answer can be changed both ways.
+  # Not when the one question for the quest data and the places was asked in this same window: its words named them.
+  if (-not $script:AskedFirst) { Ask-Walks $st }
   Write-State $statePath $st
   Finish 0 '' ''
 }
@@ -2754,6 +2890,7 @@ Keep-Folder $st
 # ---- the codes in it. $savedSign: the files as they are now; what changes from here on is news again.
 $savedSign = Sign-Of $files
 $found = @()
+$walks = @()       # the places (see "the places"): a record for each install, as $found has them for the quest data
 $damaged = 0
 foreach ($g in $script:Games) {
   foreach ($f in @(Saves-In $g.path)) {
@@ -2761,6 +2898,24 @@ foreach ($g in $script:Games) {
       [System.IO.File]::GetLastWriteTime($f).ToString('d MMM yyyy, HH:mm', $English) + '.')
     if ($g.how -eq 'the game that is running' -and -not $st['folder']) { $st['folder'] = $g.path }   # it will not always be running
     $s = Read-StagedPatiently $f
+    # The places in the same file. They are read for themselves, so they are found with or without an upload code.
+    # Places that cannot be trusted are left alone, and nothing is asked about them; the quest data goes as ever.
+    # In a file whose upload code cannot be trusted they are not looked at: what is said about it below goes for them.
+    $w = $null
+    if (-not ($s -and $s.ContainsKey('bad'))) { $w = Read-StagedPatiently $f 'uploadWalks' }
+    if ($w -and -not $w.ContainsKey('bad') -and $s -and $w['install'] -ne $s['install']) {
+      $w = @{ bad = 'they name another install than the upload code beside them' }
+    }
+    if ($w -and $w.ContainsKey('bad')) {
+      if ($st['walks'] -ne '0') { Say ('  Skipped, the places in it: ' + $w['bad'] + '.') }
+    } elseif ($w) {   # the same install twice: only its newest places count
+      $twin = $null
+      foreach ($o in $walks) { if ($o['install'] -eq $w['install']) { $twin = $o } }
+      if (-not $twin -or $twin['made'] -lt $w['made']) {
+        $walks = @($walks | Where-Object { $_['install'] -ne $w['install'] })
+        $walks += $w
+      }
+    }
     if ($null -eq $s) { Say '  No upload code in it.'; continue }
     if ($s.ContainsKey('bad')) {
       $damaged++
@@ -2779,7 +2934,9 @@ foreach ($g in $script:Games) {
   }
 }
 Say ''
-if ($found.Count -eq 0) {
+# No upload code anywhere. With places in a saved file the run goes on for them, unless an upload code was there and
+# could not be read: then it ends as it always did, and is tried again.
+if ($found.Count -eq 0 -and ($damaged -gt 0 -or $walks.Count -eq 0)) {
   if ($damaged -gt 0) {
     Say 'Nothing was sent. Log out of the game once more (that writes the file again), then run this again.'
     Finish 2 'FAILED' 'The saved file could not be read whole.'
@@ -2807,7 +2964,38 @@ foreach ($s in $found) {
     $todo += $s
   }
 }
-if ($todo.Count -eq 0) {
+# ---- the places: what of them is new and may go. "walks.sent.<install>" is kept as "sent.<install>" is. After a no
+# they are left alone. So does a run by itself leave them while there is no yes to them: then they do not count as
+# waiting either, and the saved file is dealt with.
+$places = @()
+$held = @()   # the "walks.part" lines that stay in the notes after this run: see below
+foreach ($w in $walks) {
+  $parts = @(([string]$st['walks.sent.' + $w['install']]).Split(' ') | Where-Object { $_ })
+  $wasWhen = 0
+  if ($parts.Count -gt 1) { [int]::TryParse($parts[1], [ref]$wasWhen) | Out-Null }
+  $w['before'] = @($parts | Where-Object { $_ -match '^[0-9a-f]{6}$' })
+  if ($w['before'] -contains $w['digest']) {
+    if ($st['walks'] -eq '1') { Say ('Install ' + $w['install'] + ': no new places since the last send.') }
+  } elseif ($st['walks'] -ne '0' -and (-not $Auto -or $st['walks'] -eq '1')) {
+    $held += 'walks.part.' + $w['install']
+    if ($Auto -and $wasWhen -gt 0 -and $wasWhen -le $now -and ($now - $wasWhen) -lt $AutoEvery) {
+      $waiting++   # just sent: they go a little later
+    } else {
+      $places += $w
+    }
+  }
+}
+# The parts the form took of places that are not all sent yet are remembered only for places this run sends, or
+# that wait their two minutes. Of all others they are forgotten here: places that went whole since, whose field is
+# gone from the saved file or cannot be trusted, that got a no, or that a run by itself may not send. The part that
+# stays takes every "walks.part" line for something that still waits: one that stayed after a run that went well
+# would have it start run after run. (So a part of such places can reach the form a second time, later.)
+$stale = @($st.Keys | Where-Object { $_ -like 'walks.part.*' -and $held -notcontains $_ })
+if ($stale.Count -gt 0) {
+  foreach ($k in $stale) { $st.Remove($k) }
+  Write-State $statePath $st
+}
+if ($todo.Count -eq 0 -and $places.Count -eq 0) {
   if ($waiting -eq 0) { $st['saves.done'] = $savedSign }
   $combat = Do-Combat $st
   if ($null -eq $st['auto'] -and -not $Auto -and $st['consent'] -eq '1') { Ask-AutoStart $st }
@@ -2821,10 +3009,11 @@ if ($todo.Count -eq 0) {
 
 if ($st['consent'] -ne '1') {
   if ($Auto) { Finish 0 'waited' 'Nobody has said yes to sending yet.' }   # never send before the player has said yes
-  Tell-Sending $hostName
+  Tell-Sending $hostName ([string]$st['walks'])
   foreach ($s in $todo) {
     Say ('Ready: install ' + $s['install'] + ', ' + $s['quests'] + ' quests, ' + $s['size'] + ' characters in ' + $s['codes'].Count + ' part(s).')
   }
+  foreach ($w in $places) { Ready-Places $w }   # (none after a no to the places)
   Say ''
   if (-not (Ask 'Send it?')) {
     Say 'Nothing was sent.'
@@ -2832,6 +3021,7 @@ if ($st['consent'] -ne '1') {
     Finish 0 'not sent' 'The answer was no.'
   }
   $st['consent'] = '1'
+  if ($st['walks'] -ne '0') { $st['walks'] = '1' }   # the one question is for both: its words named the places
   Write-State $statePath $st
 }
 
@@ -2871,11 +3061,29 @@ if ($failed) {
   Say 'Not everything was sent. Nothing is lost: run this again later, and only what is missing is sent.'
   Finish 1 'FAILED' ('Not everything was sent: ' + $script:WhyKept + '.')
 }
+# ---- the places, after the quest data. Who said yes before they were named is asked about them here (by hand only).
+# Places that the form did not take end the run as quest data does that it did not take: before the saved file
+# counts as dealt with, so that the part that stays tries again.
+$went = Do-Walks $st $places
+if ($went -eq 'FAILED') {
+  Say 'Not everything was sent. Nothing is lost: run this again later, and only what is missing is sent.'
+  if ($sentParts -gt 0) { Finish 1 'FAILED' ([string]$sentParts + ' part(s) sent, but not the places: ' + $script:WalksWhy + '.') }
+  Finish 1 'FAILED' ('The places were not sent: ' + $script:WalksWhy + '.')
+}
 if ($waiting -eq 0) { $st['saves.done'] = $savedSign; Write-State $statePath $st }
 $combat = Do-Combat $st
 if ($null -eq $st['auto'] -and -not $Auto) { Ask-AutoStart $st; Write-State $statePath $st }
 elseif ($st['auto'] -eq '1') { Say 'Nothing more to do: automatic sending is on, so this also happens by itself after you play.' }
 else { Say 'Nothing more to do. Run this again after you have played.' }
-if ($combat -eq 'FAILED') { Finish 1 'FAILED' ([string]$sentParts + ' part(s) sent, but not the combat numbers: ' + $script:CombatWhy + '.') }
-if ($combat -eq 'sent') { Finish 0 'sent' ([string]$sentParts + ' part(s), and combat numbers, ' + $script:CombatWhy + '.') }
-Finish 0 'sent' ([string]$sentParts + ' part(s).')
+$sentWords = [string]$sentParts + ' part(s)'   # for the list of runs: what went, without a name or a number of it
+if ($went -eq 'sent') {
+  if ($todo.Count -eq 0) { $sentWords = 'Places, ' + $script:WalksWhy } else { $sentWords += ', and places, ' + $script:WalksWhy }
+} elseif ($todo.Count -eq 0) {
+  # nothing of the guide's data went in this run: places were all there was, and they did not get their yes
+  if ($combat -eq 'FAILED') { Finish 1 'FAILED' ('The combat numbers were not sent: ' + $script:CombatWhy + '.') }
+  if ($combat -eq 'sent') { Finish 0 'sent' ('Combat numbers, ' + $script:CombatWhy + '.') }
+  Finish 0 'not sent' 'The places did not get a yes.'
+}
+if ($combat -eq 'FAILED') { Finish 1 'FAILED' ($sentWords + ' sent, but not the combat numbers: ' + $script:CombatWhy + '.') }
+if ($combat -eq 'sent') { Finish 0 'sent' ($sentWords + ', and combat numbers, ' + $script:CombatWhy + '.') }
+Finish 0 'sent' ($sentWords + '.')

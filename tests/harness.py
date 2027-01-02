@@ -9,7 +9,7 @@ and the script looks at nothing outside that folder.
 The PowerShell is named from outside, by the environment variable JLG_POWERSHELL: a program's name or its whole path.
 Without it, it is Windows PowerShell ("powershell.exe") on Windows and PowerShell 7 ("pwsh") elsewhere.
 """
-import http.server, io, json, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, traceback, urllib.parse
+import hashlib, http.server, io, json, os, random, re, shutil, string, subprocess, sys, tempfile, threading, time, traceback, urllib.parse
 
 import stand_ins
 
@@ -189,21 +189,77 @@ def made_up_blob(sizes=(30000, 12000, 800), quests=900):
     return "%s %s %d %d %s" % (install, digest, 1765700000, quests, " ".join(codes))
 
 
-def saved_file(pid, digest, codes, quests=900, at=1765700000, tail=""):
-    """A saved-variables file as the game writes it: no indentation, CRLF, keys in no particular order."""
+def made_up_places(install, sizes=(2400, 900), seed=20270101):
+    """Codes of places, in the shape the guide makes them from its version 2.28.8 on: the shape of a data code, with
+    nothing in them. Their letters are the same at every run, and other ones than the data codes' (made_up_blob)."""
+    rnd = random.Random(seed)
+    letters = string.ascii_letters + string.digits + "_-"
+    codes = []
+    for size in sizes:
+        n = size - 20 - len(str(size))
+        if len(str(n)) != len(str(size)):
+            n += 1
+        body = "".join(rnd.choice(letters) for _ in range(n))
+        codes.append("JLG1.%s.%s.%d.%s" % (install, checksum(body), len(body), body))
+        assert len(codes[-1]) == size
+    return codes
+
+
+def walks_field(pid, digest, codes, creatures=3, at=1765700000, v=1):
+    """The field of the saved file the guide keeps the places in, as the game writes it (its lines, for saved_file):
+    the upload code's own form under another name, with "creatures" where that one has "quests"."""
+    L = ['["uploadWalks"] = {', '["codes"] = {']
+    L += ['"%s", -- [%d]' % (c, i + 1) for i, c in enumerate(codes)]
+    L += ["},", '["at"] = %d,' % at, '["creatures"] = %d,' % creatures, '["lines"] = %d,' % (creatures * 24), '["part"] = %d,' % len(codes),
+          '["size"] = %d,' % sum(len(c) for c in codes), '["v"] = %d,' % v, '["digest"] = "%s",' % digest, '["pid"] = "%s",' % pid,
+          '["version"] = "2.28.8",', "},"]
+    return L
+
+
+def saved_file(pid, digest, codes, quests=900, at=1765700000, tail="", walks=None, walks_first=False):
+    """A saved-variables file as the game writes it: no indentation, CRLF, keys in no particular order.
+    walks: the lines of the field with the places (walks_field), which stands after the upload code or, with
+    walks_first, before it. codes None: no upload code at all."""
     L = ["", "JLGDB = {", '["settings"] = {', '["share"] = true,', '["shareAsked"] = true,', "},",
          '["characters"] = {', '["Secretrealm-Secretname"] = {', '["guild"] = "Secretguild",', '["level"] = 41,', "},", "},",
          '["collected"] = {', '["quests"] = {', '["A Quest Named JLG1.dddddd.eeeeee.5.AAAAA"] = {', '["note"] = "JLG1.dddddd.eeeeee.5.AAAAA",',
          '["id"] = 77,', "},", "},", "},",
          '["api"] = {', '["stage"] = {', '["state"] = "made",', '["parts"] = %d,' % len(codes or []), "},", "},",
          '["share"] = {', '["pid"] = "%s",' % pid, "},"]
+    if walks and walks_first:
+        L += list(walks)
     if codes is not None:
         L += ['["uploadCode"] = {', '["codes"] = {']
         L += ['"%s", -- [%d]' % (c, i + 1) for i, c in enumerate(codes)]
         L += ["},", '["at"] = %d,' % at, '["quests"] = %d,' % quests, '["v"] = 1,', '["digest"] = "%s",' % digest,
               '["pid"] = "%s",' % pid, '["version"] = "2.13.0",', "},"]
+    if walks and not walks_first:
+        L += list(walks)
     L += ['["questLevels"] = {', '["a grim task"] = 34,', "},", "}", tail]
     return "\r\n".join(L)
+
+
+def released(blob, sha256):
+    """The script of a version that was released, as this repository's own history has it, with the form's address
+    taken out of it as out of every copy a test runs (tool_copy).
+    git gives the file by the id of its text. That id is the same in every copy of the repository whose history holds
+    a commit with that file, whatever the commits' own ids are there. What git gives is checked against the file's
+    SHA-256 fingerprint before anything is done with it.
+    Where git cannot give it, this fails and says why: a test that needs the old program never passes without it."""
+    need = ("The tests need this repository with its history for that: a clone that is not shallow, and on GitHub's "
+            "machines a fetch without --depth (.github/workflows/tests.yml).")
+    assert shutil.which("git"), "The program as it was released cannot be taken from git: there is no git on this computer. " + need
+    assert os.path.exists(os.path.join(SRC, ".git")), "The program as it was released cannot be taken from git: %s is no git repository. %s" % (SRC, need)
+    got = subprocess.run(["git", "-C", SRC, "cat-file", "blob", blob], capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    assert got.returncode == 0, "The program as it was released cannot be taken from git: this repository's history does not hold its file (%s): %s\n%s" % (
+        blob, got.stderr.decode("utf-8", "replace").strip(), need)
+    found = hashlib.sha256(got.stdout).hexdigest()
+    assert found == sha256, "What git gives as the program that was released is not that program: its SHA-256 is %s, and %s was released." % (found, sha256)
+    text = got.stdout.decode("ascii")
+    text, n = re.subn(r"(?m)^\$FormUrl = '[^']*'", "$FormUrl = ''", text)
+    text, m = re.subn(r"(?m)^\$FormField = '[^']*'", "$FormField = ''", text)
+    assert n == 1 and m == 1, "the program as it was released does not have its two address lines"
+    return text
 
 
 class Form(http.server.BaseHTTPRequestHandler):

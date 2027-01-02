@@ -1,4 +1,4 @@
-Jartin's Leveling Guide: the uploader, version 1.4.0
+Jartin's Leveling Guide: the uploader, version 1.4.1
 ====================================================
 
 What this is
@@ -12,6 +12,9 @@ It is the same code that /jlg export shows in game.
 
 If you say yes to it, the program also sends numbers from your combat log: damage, hits, misses, by spell and
 creature. No names. They show how hard each class really hits, for the guide's advice on talents and gear.
+
+From version 2.28.8 of the guide on, and only after a yes that named them, it also sends the places where you
+stood when you saw a creature that walks around: see "The places where you saw a creature that walks around".
 
 You do not have to run it. Data also travels in game, from one copy of the guide to the next (if you said
 yes to sharing), and a code carries what your copy heard from others as well as what it saw. So one player
@@ -40,12 +43,15 @@ How to use it
 1. Play with the guide on, then log out of the game (or type /reload).
 2. Double-click "Send my data" in this folder. (On a Mac and on Linux: see below.)
 3. The first time it tells you what it is about to send and asks. Answer y to send.
-4. If it finds a combat log, it asks once whether to send numbers from it too. Enter alone is a no.
-5. It then asks whether to send by itself after you play. That is up to you. (Where the system cannot do
+4. If you said yes to sending with version 1.4.0 or older, and the guide has noted places where you saw a
+   creature that walks around, it asks once whether to send those too. Enter alone is a no.
+5. If it finds a combat log, it asks once whether to send numbers from it too. Enter alone is a no.
+6. It then asks whether to send by itself after you play. That is up to you. (Where the system cannot do
    that, the program says so and does not ask.)
 The window says each time what was found, what was sent, whether automatic sending is running, and what to do next.
 It stays open until you press a key.
-"Automatic sending on or off" in this folder asks the last two questions again, whenever you like.
+"Automatic sending on or off" in this folder asks three of these again, whenever you like: sending by itself, the
+combat numbers, and those places.
 
 Windows may warn you before it runs a script that came from the internet: choose "More info", then "Run
 anyway". The programs here are plain text: open "Send my data.cmd" and "upload.ps1" in Notepad to read
@@ -67,8 +73,8 @@ To start it: double-click "Send my data.command". A Terminal window opens and th
   program has to read its own folder.
 
 "Automatic sending on or off.command" is started in the same way, and the first time the Mac refuses it in the
-same way. It asks whether to send by itself after you play, and about the combat numbers. There is nothing to
-type but y or n.
+same way. It asks whether to send by itself after you play, about the combat numbers, and about the places where
+you saw a creature that walks around. There is nothing to type but y or n.
 
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
 
@@ -87,9 +93,10 @@ To start it: open a terminal in this folder and type
     sh "Send my data.sh"
 (Some file managers also run the file on a double-click, or offer "Run in terminal". Many do not.)
 
-To switch automatic sending or the combat numbers on or off, type
+To switch automatic sending, the combat numbers or the places where you saw a creature that walks around on or
+off, type
     sh "Automatic sending on or off.sh"
-It asks the two questions again. There is nothing to type but y or n.
+It asks the three questions again. There is nothing to type but y or n.
 
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
 
@@ -123,6 +130,7 @@ The program is a PowerShell script. Windows has PowerShell built in. A Mac and L
 PowerShell 7 tells Microsoft that it was started, unless it is told not to. The start files tell it not to, and
 so does what automatic sending sets up.
 On Linux PowerShell needs a few of the system's own libraries (ICU among them). Most systems have them.
+On Linux, PowerShell may write this program's text (never your data) into the system's journal when it starts.
 
 Automatic sending
 -----------------
@@ -136,6 +144,7 @@ What it does there:
   folder), every 45 seconds. The game writes that file at each logout and /reload.
 - When the file has changed and stood still for ten seconds, it sends what is new in it. If you said yes to the
   combat numbers, it reads what your combat log got since the last time and sends the numbers from it as well.
+  The places where you saw a creature that walks around go only if you said yes to them; it never asks.
   It sends nothing that "Send my data" would not send.
 - Several /reloads in a row become one or two sends: after each it waits two minutes. If the internet is away, it
   keeps what is to be sent and tries again later.
@@ -276,7 +285,33 @@ What is sent
   where you picked a quest up, when the game does not say who gives it. And for an objective that is done over
   a whole area up to five spots: the one that was always sent, and up to four more. These three are in the code
   for the guide's author only; the copies of the guide do not pass them on to each other in game.
+- From version 2.28.8 of the guide on, and only after a yes that named them: where you stood when a creature
+  one of your quests wants was in sight and the guide does not know the way it walks (its name and number, up
+  to 24 spots for each, without the time or the order). The next part says all of it.
 - A random six-character install id, so that two reports from one copy are not counted twice.
+
+The places where you saw a creature that walks around
+-----------------------------------------------------
+Some creatures a quest wants walk a long way, and for some of them the guide does not know the way. From its
+version 2.28.8 on it notes where you stood when you saw one: the creature's name and number and up to 24 spots
+for each, for 40 creatures at most, without the time or the order. The guide's author works out the creature's
+way from that, so that the arrow can lead along it. They are yours alone: the copies of the guide never pass
+them on to each other in game.
+These spots say where you have been. So the program sends them only after a yes that named them:
+- If you use this program for the first time, its one question "Send it?" is for the quest data and for these
+  places. What it says before the question names both, and your yes is a yes to both. To send everything but
+  the places: answer n. Start "Automatic sending on or off", answer n to its first question (sending by
+  itself) and n to the places. Then start "Send my data" again and answer y: it says that the places are not
+  sent. After that you can switch automatic sending on.
+- If you said yes to sending with version 1.4.0 or older, that yes was given to "no record of where you have
+  been", so it does not count for the places. The program asks once more, "Send these places where you stood
+  too?", the first time it finds such spots. Enter alone is a no. Before a y none is sent. Automatic sending
+  never asks, and sends none before that y.
+- With a no everything else is sent as before, and "Send my data" does not ask again.
+- To change your mind, either way: start "Automatic sending on or off". Its last question is this one. After
+  a no none is sent any more; what was sent before stays sent. After a yes they go with the next send.
+They travel as the quest data does: as codes of their own, two at most, to the same form and under the same
+install id. Versions 1.4.0 and older of this program never send them.
 
 What is sent from the combat log, only if you say yes to it
 -----------------------------------------------------------
@@ -302,9 +337,10 @@ What is not sent
 ----------------
 - No character names, account names, realm, guild or friends.
 - No chat, gear, gold, bags, talents or settings.
-- With the quest data: no record of where you have been or when you played. The one time in it is when the game
-  last saved the guide's data (your last logout or /reload), so that the newest record counts. (The combat
-  numbers name the day and the dungeon or continent.)
+- With the quest data: no record of where you have been or when you played, but for the places named above,
+  and those only after a yes that named them. The one time in it is when the game last saved the guide's data
+  (your last logout or /reload), so that the newest record counts. (The combat numbers name the day and the
+  dungeon or continent.)
 - No folder names, and nothing else about your PC: not which system it runs, and not which PowerShell.
 The program reads the codes out of the saved file and nothing else from it. To find the game it looks at the
 folders around its own, the game's entry in Windows' list of programs, Battle.net's list of its games, a game
@@ -317,12 +353,14 @@ a /jlg export code by hand instead). The answers are kept in a sheet that anyone
 read, so count the data as public. The site that hosts the form sees your internet address, as any web
 page does; the author does not.
 
-Stopping
---------
+Changing your mind
+------------------
 - To stop the automatic sending: start "Automatic sending on or off" and answer n. (Windows: double-click it.
   A Mac: "Automatic sending on or off.command". Linux:   sh "Automatic sending on or off.sh"   in a terminal.)
   That ends it at once and takes away what was set up for it: see "Automatic sending" above for each system.
 - To stop the combat numbers: the same program asks about them next. Answer n.
+- To stop the places where you saw a creature that walks around, or to allow them after a no: the same program
+  asks about them last. Answer n or y.
 - To stop the guide writing the code at all: /jlg options, Sharing, untick "Keep my data ready for the
   uploader".
 - The program keeps a few small files of its own in %LOCALAPPDATA%\JartinsLevelingGuide, and none is sent:
@@ -338,3 +376,14 @@ Stopping
   taken away again. While automatic sending runs there is one more empty file beside uploader.txt.watch:
   uploader.txt.watch.one. Switching it off takes both away. If you delete uploader.txt there while automatic
   sending is on, the part that stays ends by itself within a few minutes, and takes away what starts it.
+
+What is new in version 1.4.1
+----------------------------
+- From version 2.28.8 of the guide on, the program can send the places where you stood when you saw a creature
+  that walks around, after a yes that named them: see "The places where you saw a creature that walks around".
+  If you said yes to sending with an older version, it asks you once about them alone.
+- "Automatic sending on or off" asks about those places as its last question.
+- The part "Stopping" of this file is now called "Changing your mind". A line under "Automatic sending" pointed
+  to it by that name in version 1.4.0 already, and so led nowhere.
+- New in this file: the line about the system's journal on Linux, under "PowerShell 7 on a Mac and on Linux".
+- Nothing else has changed in what is sent or what is asked.

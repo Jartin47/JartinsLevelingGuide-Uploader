@@ -1,6 +1,7 @@
 # Runs the uploader's tests (the "tests" folder) at every push and every pull request, on Windows, on a Mac and
 # on Linux. It reads this repository and nothing more: no secret, no token with rights to write, and no action
-# of anybody's. The files of the commit are fetched with git itself.
+# of anybody's. The files of the commit are fetched with git itself, with the history that leads to it: one test
+# (the part "places") takes the program as it was released before from that history, and fails where it is missing.
 # A step that fails says which system, which part and step, and what the program wrote.
 # One failure does not hide the rest: JLG_TESTS_GO_ON=1 has the tests go on after a failure (tests/run.py says
 # how), every later step is run whether an earlier one failed or not, and the last step of a machine names all of
@@ -43,7 +44,7 @@ jobs:
           git init -q .
           git config core.autocrlf false
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git fetch -q origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
           echo "JLG_TESTS_FAILURES=${RUNNER_TEMP}/jlg-tests-failures.txt" >> "$GITHUB_ENV"
       - name: Run the tests
@@ -82,7 +83,7 @@ jobs:
         run: |
           git init -q .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git fetch -q origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
           echo "JLG_TESTS_FAILURES=${RUNNER_TEMP}/jlg-tests-failures.txt" >> "$GITHUB_ENV"
       - name: Run the tests with the PowerShell 7 this machine has
