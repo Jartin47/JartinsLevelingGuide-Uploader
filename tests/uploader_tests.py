@@ -863,6 +863,8 @@ def check_places(r, rules):
     more = made_up_places(pid, sizes=(1500,), seed=20270102)   # other places, in one code
     first = "a1b2c3"                                           # the digest the first of them come with
     alone = "New with version 2.28.8 of the guide"             # how the words before the question about the places alone begin
+    # what the window says after that question: after a yes, and after a no (nothing after a question nobody answered)
+    said_yes, said_no = "Yes: these places are sent too.", 'These places are not sent, and "Send my data" does not ask again.'
     assert not set(spots + more) & set(r.codes), "the made-up places are the made-up quest data"
     # a yes to sending that 1.4.0 or older got, which knew nothing of the places; and the quest data went since
     before = {"consent": "1", "auto": "0", "sent__" + pid: "%s %d" % (digest, time.time() - 86400)}
@@ -1029,7 +1031,8 @@ def check_places(r, rules):
         out, sent = run(p, "test 58, a yes after a no", "-Setup", "-Answer", "nny")
         assert "So far your answer is no." in out and p.remembered().get("walks") == "1", "test 58, a yes after a no: %s\n%s" % (p.remembered(), out)
         out, sent = run(p, "test 58, nobody answers the third question", "-Setup", "-Answer", "nn")
-        assert alone in out and p.remembered().get("walks") == "1", "test 58: a third question nobody answered changed the answer: %s" % p.remembered()
+        assert alone in out and said_yes not in out and said_no not in out and p.remembered().get("walks") == "1", \
+            "test 58: a third question nobody answered changed the answer, or was taken for answered: %s\n%s" % (p.remembered(), out)
         out, sent = run(p, "test 58, Enter alone at the third question", "-Setup", said="n\n\n\n")
         assert not sent and p.remembered().get("walks") == "0", "test 58: Enter alone at the third question was not taken for a no: %s\n%s" % (p.remembered(), out)
         # the one question is asked in this very window (nobody has said yes to sending yet): its words name the
@@ -1045,15 +1048,28 @@ def check_places(r, rules):
         run(p, "test 58, switched off again", "-Setup", "-Answer", "n")
         # ... but not after a no to the places: then the words before the one question say that they are not sent
         # and that this program asks again. So it does, in this same window, whatever the one question is answered.
-        for what, said, consent, walks in (("a no to the one question", "ynnn", None, "0"), ("a yes to the one question, then a no", "yynn", "1", "0"),
-                                           ("a yes to the one question, then a yes", "yyny", "1", "1")):
+        # The answers, in the order of the questions: sending by itself, the one question, on a Mac after a yes to
+        # that one whether to keep a copy of the program in the Library (the made-up Mac's program lies in its
+        # Downloads, where a Mac keeps programs that run in the background out; it gets a no, which leaves automatic
+        # sending off; Windows and Linux ask nothing there), the combat numbers, the places.
+        # The notes alone cannot tell a no to the places from a question nobody answered, since they said no before.
+        # So each case also looks at what the window says after that question, and at the answer the combat numbers
+        # got: an answer that went to another question than it was meant for does not pass.
+        kept_out = "n" if rules == "Mac" else ""
+        for what, said, consent, walks in (("a no to the one question", "ynnn", None, "0"), ("a yes to the one question, then a no", "yy" + kept_out + "nn", "1", "0"),
+                                           ("a yes to the one question, then a yes", "yy" + kept_out + "ny", "1", "1")):
             p, save = pc(walks="0")
             out, sent = run(p, "test 58, the one question in this window after a no to the places, %s" % what, "-Setup", "-Answer", said)
             mem = p.remembered()
             assert not sent and 'that walks around. "Automatic sending on or off" asks again.' in out and "A yes below is a yes to them too." not in out and \
                 alone in out and "So far your answer is no." in out and out.index("Not sent, because you said no to them") < out.index(alone), \
                 "test 58, the one question in this window after a no to the places, %s: what is said and asked:\n%s" % (what, out)
-            assert mem.get("consent") == consent and mem.get("walks") == walks, \
+            assert ("So automatic sending needs a copy of this program in your Library." in out) == (rules == "Mac" and consent == "1"), \
+                "test 58, the one question in this window after a no to the places, %s: the question about a copy is asked where the test does not count on it, or not where it does:\n%s" % (what, out)
+            after = out[out.index("So far your answer is no."):]
+            assert (said_yes in after) == (walks == "1") and (said_no in after) == (walks == "0") and ("They go with the next send." in after) == (walks == "1"), \
+                "test 58, the one question in this window after a no to the places, %s: the places' question did not get the answer the test gave it:\n%s" % (what, out)
+            assert mem.get("consent") == consent and mem.get("walks") == walks and mem.get("combat") == "0", \
                 "test 58, the one question in this window after a no to the places, %s: the notes say %s\n%s" % (what, mem, out)
             if consent:
                 run(p, "test 58, switched off again", "-Setup", "-Answer", "n")
@@ -1067,7 +1083,8 @@ def check_places(r, rules):
         assert sent == one and mem.get("consent") == "1" and mem.get("walks") == "0" and not placed(p), \
             "test 58, the one question after a no to the places: %d request(s), %s\n%s" % (len(sent), mem, out)
         assert "Not sent, because you said no to them: the places where you stood when you saw a creature that walks around." in out and \
-            "A yes below is a yes to them too." not in out and "places for 3 creature(s)" not in out, "test 58, what the one question says after a no to the places:\n" + out
+            "A yes below is a yes to them too." not in out and "places for 3 creature(s)" not in out and alone not in out, \
+            "test 58, what the one question says after a no to the places (and the places are not asked about again):\n" + out
 
     with r.case("tests 59 to 61"):
         # 59. the places alone in the saved file (the guide had nothing else to send, and left no upload code): with
