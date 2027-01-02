@@ -394,14 +394,18 @@ Changing your mind
 What is new in version 1.4.2
 ----------------------------
 - The six files you start have new names, with the system first, so that you see at once which ones are for you:
-  see "The files you start". What the program does, asks and sends is the same as in version 1.4.1.
+  see "The files you start". What the program sends is the same as in version 1.4.1.
 - If you had an older version and automatic sending is on: start the new "Send my data" once yourself. It looks
   whether automatic sending starts the right files, and puts it right if not. (If it asks whether to keep a copy
   on this PC or in your Library, where an older version is now: answer y, and the copy is the new version too.)
 - If you unzipped this version over the old folder, the files with the old names are still there, beside the new
-  ones. The program deletes none of them. They still work. You may delete them yourself, but only after you have
-  started the new "Send my data" once: until then a Windows shortcut for automatic sending still leads to the old
-  name. The old files are "Send my data" and "Automatic sending on or off", each as .cmd, .command and .sh.
+  ones, and they still work. The new "Send my data" names them and asks once whether to delete them. Only if you
+  type y are they deleted; Enter alone is a no. The old files are "Send my data" and "Automatic sending on or
+  off", each as .cmd, .command and .sh. Only a file that is just as an older version brought it is deleted:
+  one that was changed stays.
+- If you said no, they stay, and you are not asked about that folder again. You may delete them yourself whenever
+  you like. But do not delete them before you have started the new "Send my data" once: until then a Windows
+  shortcut for automatic sending still leads to the old name.
 
 What is new in version 1.4.1
 ----------------------------

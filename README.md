@@ -96,12 +96,15 @@ what to delete by hand if the folder went first.
   - `Windows - Send my data.cmd` and `Windows - Automatic sending on or off.cmd`
   - `Mac - Send my data.command` and `Mac - Automatic sending on or off.command`
   - `Linux - Send my data.sh` and `Linux - Automatic sending on or off.sh`
-- What the program does, asks and sends is the same as in 1.4.1.
+- What the program sends is the same as in 1.4.1.
 - If you had an older version and automatic sending is on: start the new **Send my data** once yourself. It looks
   whether automatic sending starts the right files, and puts it right if not.
-- If you unzipped this version over the old folder, the files with the old names are still there. The program
-  deletes none of them, and they still work. You may delete them yourself, but only after you have started the new
-  **Send my data** once: until then a Windows shortcut for automatic sending still leads to the old name.
+- If you unzipped this version over the old folder, the files with the old names are still there, and they still
+  work. The new **Send my data** names them and asks once whether to delete them. Only if you type `y` are they
+  deleted, and only those that are just as an older version brought them.
+- If you said no, they stay, and you may delete them yourself whenever you like. But do not delete them before you
+  have started the new **Send my data** once: until then a Windows shortcut for automatic sending still leads to
+  the old name.
 
 ## What is new in 1.4.1
 - From its version 2.28.8 on the guide notes where you stood when you saw a creature one of your quests wants and

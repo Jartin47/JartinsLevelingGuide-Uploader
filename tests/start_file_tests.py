@@ -225,7 +225,7 @@ class Case:
 def started(noted, c, which, *args):
     """The stand-in for PowerShell was started once, the right one, on this case's upload.ps1, quietly, with these arguments."""
     assert noted.count("which=" + which) == 1 and len([l for l in noted if l.startswith("which=")]) == 1, "PowerShell (%s) was not started once: %s" % (which, noted)
-    assert "telemetry=1" in noted and "update=Off" in noted and "launcher=1" in noted, "PowerShell was not told to keep quiet: %s" % noted
+    assert "telemetry=1" in noted and "update=Off" in noted and "launcher=2" in noted, "PowerShell was not told to keep quiet: %s" % noted
     told, own = [l[5:] for l in noted if l.startswith("told=")], [l[5:] for l in noted if l.startswith("self=")]
     assert told == own and len(told) == 1 and told[0], "the start file did not say which PowerShell it started: %s, and it started %s" % (told, own)
     got = [l[4:] for l in noted if l.startswith("arg=")]

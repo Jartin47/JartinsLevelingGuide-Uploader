@@ -10,16 +10,18 @@ background (Windows: 25 to 34 and the file the part that stays writes), systems 
 the notes are, what is asked), auto (a Mac and Linux: automatic sending, with stand-ins for the system's own tools,
 tests/stand_ins.py). Test 63, the places with the part that stays, is in "background" and in "auto". So is the update
 from version 1.4.1, whose start files had other names: 64 and 65 in "background", 66 in "auto" (git has to give 1.4.1).
+And names (67 and 68: the question whether to delete the start files by their old names, and the list of what the
+released versions held, which is worked out again from git's history).
 Windows' own rules need Windows; a Mac's and Linux' rules are run on every system, on made-up computers.
 """
-import datetime, io, os, plistlib, re, shutil, socket, subprocess, tempfile, threading, time, urllib.parse, zipfile
+import datetime, hashlib, io, os, plistlib, re, shutil, socket, subprocess, tempfile, threading, time, urllib.parse, zipfile
 
 import combat_log, combat_reader, harness, stand_ins
 from harness import (FIELD, PRIVATE, REAL, RULES, SRC, WINDOWS, Form, MadeUpPC, answers, check_request, check_runs, core, edition, end_all,
                      env, made_up_blob, made_up_places, powershell, ps_command, ps_file, saved_file, scratch, serve, started_here, tool_copy,
                      walks_field)
 
-PARTS = ("files", "sending", "finding", "combat", "places", "background", "systems", "auto")
+PARTS = ("files", "sending", "finding", "combat", "places", "background", "systems", "auto", "names")
 MARK = combat_reader.MARK
 # the script as version 1.4.0 was released: the id git gives its text, and that text's SHA-256 fingerprint
 RELEASED_140 = ("123081ca747aab431cb93c0b9dcbd14969a28abe", "758d383f13610bce0952df551866a418dbd6a040a9cf73512ab33c80b63ad683")
@@ -54,6 +56,8 @@ RELEASED_141 = {
     "Automatic sending on or off.sh": ("66d45f5146339d6dabbf42031033ac580a56ea91", "39c6d67ac3fcb1b43709d7cfa59f0ee4b9247bdd4551096345c16bec5ce83077"),
     "README.txt": ("2de69543005d0ae9cf869d43c7ded51853f7b379", "0550421fa07753b84e1ee924f21a6d035659e31ca90c42e01f9b66de8284b938"),
     "LICENSE": ("f288702d2fa16d3cdf0035b15a9fcbc552cd88e7", "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986")}
+# ... and "Automatic sending on or off.cmd" of version 1.0
+SWITCH_10 = ("bc92f4ae56d89cd89443341311520fff35b176c5", "cab5c2a30deb9a7ba3e6e378d1135eba1f2f313e068e02458d09e492fcefb172")
 OLD_NAMES = sorted(n for n in RELEASED_141 if n not in PLAYER_FILES)   # its six start files
 
 
@@ -141,6 +145,10 @@ def check_files():
     assert (form == "" and field == "") or (
         re.fullmatch(r"https://docs\.google\.com/forms/d/e/[A-Za-z0-9_-]{40,}/formResponse", form) and re.fullmatch(r"entry\.\d+", field)), \
         "upload.ps1's address lines look wrong: %r %r" % (form, field)
+    # the new start files tell upload.ps1 that they are the new ones ("Automatic sending" for a Mac and Linux starts
+    # "Send my data", which tells it)
+    for name in ("Windows - Send my data.cmd", "Windows - Automatic sending on or off.cmd", START_FILES[0]):
+        assert re.findall(r"JLG_LAUNCHER=(\d)", raw(name).decode("ascii")) == ["2"], "%s does not set JLG_LAUNCHER to 2" % name
     version = re.search(r"(?m)^\$Version = '(\d+\.\d+\.\d+)'", shipped).group(1)
     first = raw("README.txt").decode("ascii").splitlines()[0]
     assert first.strip().endswith("version " + version), "README.txt and upload.ps1 should name the same version: %r, %s" % (first, version)
@@ -1962,8 +1970,9 @@ def check_background(r):
         #     into, its shortcut leads to "Send my data.cmd" there, and this version is unzipped over that folder: old and
         #     new names lie side by side. The part that stays sees the new program and starts it. The old shortcut still
         #     works, through the old start file. The first run by hand leads the shortcut to the new name and says what
-        #     it was. The old files are never touched, by nothing. The same once more when the player has deleted the
-        #     old files before that run: the shortcut leads nowhere then, and is mended in the same way.
+        #     it was. The old files are not touched: whether to delete them is asked only in a window that a new start
+        #     file opened (test 67), and the runs by hand here are made without one. The same once more when the player
+        #     has deleted the old files before that run: the shortcut leads nowhere then, and is mended in the same way.
         version = re.search(r"(?m)^\$Version = '([\d.]+)'", raw("upload.ps1").decode("ascii")).group(1)
         old_name = "Automatic sending is on, but its Startup shortcut led to the old name of its start file. Repaired: it starts "
 
@@ -2948,7 +2957,8 @@ def check_auto(r, rules):
             assert (s.now() or {}).get("version") == version, s.told("test 66, unzipped over: which version the system started at sign-in")
             s.idle()
             code, out, reqs = p.run(launcher="old")   # the start file's old name starts the new program too
-            assert code == 0 and "send my data, version " + version in out and "Automatic sending is running" in out, s.told("test 66, by the old start file: %d\n%s" % (code, out))
+            assert code == 0 and "send my data, version " + version in out and "Automatic sending is running" in out and \
+                'You started this by its old name. From now on start "%s"' % STARTS[rules][0] in out, s.told("test 66, by the old start file: %d\n%s" % (code, out))
             assert old_files(p.tool) == before, "test 66: the old start files were touched: %s" % sorted(old_files(p.tool))
             off_again("unzipped over", p.tool)
             assert old_files(p.tool) == before, "test 66: switched off, and the old start files were touched: %s" % sorted(old_files(p.tool))
@@ -2987,6 +2997,192 @@ def check_auto(r, rules):
         Form.hold.set()
         for p in pcs:   # nothing that a test started stays
             end_all(p.top)
+
+
+def check_old_prints():
+    """68. (1.4.2) The list in upload.ps1 of the start files by their old names ($OldFiles) holds what the released
+    versions held, and nothing else: it is worked out again here from this repository's history. Of each released
+    version its last commit counts (the version is the one its upload.ps1 names; 1.0 named none). The versions behind
+    each fingerprint are compared too. Where git cannot give a version, this fails and says so."""
+    need = ("The tests need this repository with its history for that: a clone that is not shallow, and on GitHub's "
+            "machines a fetch without --depth (.github/workflows/tests.yml).")
+    assert shutil.which("git"), "The start files' old fingerprints cannot be worked out: there is no git on this computer. " + need
+    assert os.path.exists(os.path.join(SRC, ".git")), "The start files' old fingerprints cannot be worked out: %s is no git repository. %s" % (SRC, need)
+
+    def git(*words):
+        done = subprocess.run(["git", "-C", SRC] + list(words), capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+        return done.stdout if done.returncode == 0 else None
+
+    last = {}
+    for commit in (git("rev-list", "--topo-order", "--reverse", "HEAD") or b"").decode("ascii").split():
+        text = git("cat-file", "blob", commit + ":upload.ps1")
+        if text is not None:
+            named = re.search(rb"(?m)^\$Version = '([\d.]+)'", text)
+            last[named.group(1).decode("ascii") if named else "1.0"] = commit
+    versions = ("1.0", "1.1.0", "1.2.0", "1.2.1", "1.4.0", "1.4.1")   # (1.3.0 was never released)
+    lacking = [v for v in versions if v not in last]
+    assert not lacking, "The start files' old fingerprints cannot be worked out: git's history here has no version %s. %s" % (", ".join(lacking), need)
+    want = dict((name, {}) for name in OLD_NAMES)
+    for v in versions:
+        for name in OLD_NAMES:
+            data = git("cat-file", "blob", "%s:%s" % (last[v], name))
+            if data is not None:   # (the files for a Mac and for Linux came with 1.4.0)
+                want[name].setdefault(hashlib.sha256(data).hexdigest(), []).append(v)
+    block = re.search(r"(?ms)^\$OldFiles = \[ordered\]@\{\n(.*?)^\}\n", raw("upload.ps1").decode("ascii").replace("\r\n", "\n"))
+    assert block, "upload.ps1 has no list $OldFiles"
+    block, have = block.group(1), {}
+    for name, lines in re.findall(r"(?ms)^  '([^']+)' = @\(\n(.*?)(?=^  '|\Z)", block):
+        have[name] = dict((print_, of.split(", ")) for print_, of in re.findall(r"(?m)^    '([0-9a-f]{64})'[,)] +# ([\d., ]+)$", lines))
+    assert have == want and len(re.findall(r"[0-9a-f]{64}", block)) == sum(len(x) for x in want.values()), \
+        "upload.ps1's list of the old start files is not what the released versions held.\nIn upload.ps1: %s\nIn git: %s" % (have, want)
+    return "%d fingerprints of %d released versions" % (sum(len(x) for x in want.values()), len(versions))
+
+
+def check_names(r, rules):
+    """67. (1.4.2) The start files by their old names, left beside the new ones when this version was unzipped over an
+    older one: "Send my data" names them and asks once whether to delete them. Only a typed yes deletes them, only in
+    a window that a start file by its new name opened, only what a released version brought, and on Windows only when
+    the Startup shortcut leads to no old name. (That the part that stays never touches them: tests 64 and 66.)"""
+    pid, digest, windows, mine = r.pid, r.digest, rules == "Windows", STARTS[rules]
+    asks = "In this folder there are still start files by their old names, from an older version."
+    own = {"Windows": "Send my data.cmd", "Mac": "Send my data.command", "Linux": "Send my data.sh"}[rules]   # this system's old one
+
+    def pc(tool=None, auto="0"):
+        """A made-up computer that sent its saved file before, with the six old files beside the new ones."""
+        p = r.pc(rules, **({"tool": tool} if tool else {}))
+        p.game(GAME[rules], pid, digest, r.one)
+        p.remember(consent="1", auto=auto, **{"sent__" + pid: "%s 1" % digest})
+        put_141(p.tool, *OLD_NAMES)
+        return p
+
+    def rest(folder):
+        """Every file of the folder but those by an old name, with size and time."""
+        return dict((k, v) for k, v in listing(folder).items() if os.path.basename(k) not in OLD_NAMES)
+
+    def run(p, what, *args, **kw):
+        there = rest(p.tool)
+        code, out, reqs = p.run(*args, **kw)
+        assert code == 0 and not reqs and "went wrong" not in out, "test 67, %s: ended with %d, %d request(s)\n%s" % (what, code, len(reqs), out)
+        assert rest(p.tool) == there, "test 67, %s: another file of the folder was touched: %s" % (what, sorted(os.listdir(p.tool)))
+        return out
+
+    def kept(p):
+        return [k for k in p.remembered() if k.startswith("keepold.")]
+
+    def named(out, name):   # how often the file has a line of its own in the window
+        return len(re.findall(r"(?m)^  %s(?: \(|\r?$)" % re.escape(name), out))
+
+    def untouched(p, what, out, before):
+        assert asks not in out, "test 67, %s: asked about the old files:\n%s" % (what, out)
+        assert old_files(p.tool) == before and not kept(p), "test 67, %s: the folder holds %s, the notes %s" % (what, sorted(os.listdir(p.tool)), p.remembered())
+
+    # a yes: all six are named and deleted, nothing else is; and then there is nothing to ask about
+    p = pc()
+    out = run(p, "a yes", launcher=True, said="y\n\n")
+    assert asks in out and all(named(out, n) == 1 for n in OLD_NAMES) and "Deleted." in out, "test 67, a yes:\n" + out
+    assert not old_files(p.tool) and not kept(p), "test 67, a yes: the folder holds %s, the notes %s" % (sorted(os.listdir(p.tool)), p.remembered())
+    untouched(p, "after a yes", run(p, "after a yes", launcher=True, said="\n"), {})
+
+    # Enter alone is a no: nothing is deleted, and this folder is not asked about again; another folder is
+    p = pc()
+    before = old_files(p.tool)
+    assert sorted(before) == OLD_NAMES, "test 67: the test did not lay the old files"
+    out = run(p, "Enter alone", launcher=True, said="\n\n")
+    assert asks in out and "Nothing was deleted, and you are not asked again." in out, "test 67, Enter alone:\n" + out
+    assert old_files(p.tool) == before and len(kept(p)) == 1, "test 67, Enter alone: the folder holds %s, the notes %s" % (sorted(os.listdir(p.tool)), p.remembered())
+    out = run(p, "the start after Enter alone", launcher=True, said="y\n\n")
+    assert asks not in out and old_files(p.tool) == before, "test 67, asked again after a no:\n" + out
+    second = tool_copy(SRC, p.at(("drives/D" if windows else "home") + "/Uploader two"))
+    put_141(second, *OLD_NAMES)
+    out = run(p, "another folder after a no", launcher=True, said="n\n\n", tool=second)
+    assert asks in out and old_files(second) == before and len(kept(p)) == 2, "test 67, another folder after a no: %s\n%s" % (p.remembered(), out)
+
+    # nobody can answer, as when the window is closed: nothing is deleted or remembered, and the next start asks
+    p = pc()
+    out = run(p, "no answer", launcher=True, said="")
+    assert asks in out and "This question comes again the next time." in out and old_files(p.tool) == before and not kept(p), "test 67, no answer: %s\n%s" % (p.remembered(), out)
+    out = run(p, "the start after no answer", launcher=True, said="y\n\n")
+    assert asks in out and not old_files(p.tool), "test 67, the start after no answer: the folder holds %s\n%s" % (sorted(os.listdir(p.tool)), out)
+
+    # a file that is not as a release brought it stays, and the window says so; one of version 1.0 goes. When only
+    # such files are left, nothing is asked
+    p = pc()
+    changed = before[own] + b"# the player's own line\n"
+    io.open(os.path.join(p.tool, own), "wb").write(changed)
+    io.open(os.path.join(p.tool, "Automatic sending on or off.cmd"), "wb").write(harness.released_file(*SWITCH_10))
+    out = run(p, "a changed file", launcher=True, said="y\n\n")
+    assert asks in out and "So they stay:" in out and named(out, own) == 1 and out.index("So they stay:") < out.rindex("  " + own), "test 67, a changed file:\n" + out
+    assert old_files(p.tool) == {own: changed}, "test 67, a changed file: of the old files these are there: %s" % sorted(old_files(p.tool))
+    untouched(p, "only a changed file", run(p, "only a changed file", launcher=True, said="y\n\n"), {own: changed})
+
+    # a link by an old name stays, and so does what it leads to
+    linked = "a link by an old name too"
+    p = pc()
+    link, target = os.path.join(p.tool, own), p.at("elsewhere.txt")
+    io.open(target, "wb").write(before[own])
+    os.remove(link)
+    try:
+        os.symlink(target, link)
+    except OSError:
+        linked = "a link by an old name was NOT tested (Windows makes none for this user)"
+    else:
+        out = run(p, "a link", launcher=True, said="y\n\n")
+        assert "So they stay:" in out and os.path.islink(link) and io.open(target, "rb").read() == before[own] and sorted(old_files(p.tool)) == [own], "test 67, a link:\n" + out
+
+    # a file that cannot be deleted stays and is named with the reason; the others go; nothing is asked again
+    for how in ("read-only",) + (("held open",) if WINDOWS else ()):
+        p = pc()
+        stuck, hold = os.path.join(p.tool, own), None
+        if how == "read-only":
+            os.chmod(stuck, 0o444)
+        else:
+            hold = io.open(stuck, "rb")   # (Windows deletes no file that a program has open in this way)
+        try:
+            out = run(p, how, launcher=True, said="y\n\n")
+            assert "Deleted, but not these:" in out and named(out, own) == 2 and (how != "read-only" or "  %s (it is read-only)" % own in out), "test 67, a file that is %s:\n%s" % (how, out)
+            assert old_files(p.tool) == {own: before[own]} and len(kept(p)) == 1, "test 67, a file that is %s: of the old files these are there: %s; the notes: %s" % (how, sorted(old_files(p.tool)), p.remembered())
+            assert asks not in run(p, "after " + how, launcher=True, said="y\n\n"), "test 67, asked again about a file that is " + how
+        finally:
+            if hold:
+                hold.close()
+            os.chmod(stuck, 0o755)
+
+    # started through an old file: not asked (that file is running), and told the new name. Without any start file: nothing
+    p = pc()
+    told = "You started this by its old name. From now on start \"%s\"" % mine[0]
+    out = run(p, "by an old start file", launcher="old", said="y\n\n")
+    untouched(p, "by an old start file", out, before)
+    assert told in out, "test 67, by an old start file: the window does not tell the new name:\n" + out
+    out = run(p, "without a start file", said="y\n\n")
+    untouched(p, "without a start file", out, before)
+    assert told not in out, "test 67, without a start file:\n" + out
+
+    # a run by itself, a send of the part that stays, and "Automatic sending on or off": never asked
+    for args in (("-Auto",), ("-Auto", "-Watched"), ("-Setup", "-Answer", "nn")):
+        untouched(p, " ".join(args), run(p, " ".join(args), *args, launcher=True), before)
+
+    # the new files are not all there: not asked
+    os.remove(os.path.join(p.tool, mine[1]))
+    untouched(p, "a new file is missing", run(p, "a new file is missing", launcher=True, said="y\n\n"), before)
+
+    if windows:
+        # the shortcut led to the old name: it is mended first, and then comes the question
+        p = pc(auto="1")
+        p.make_shortcut(os.path.join(p.tool, "Send my data.cmd"))
+        out = run(p, "the shortcut is mended", launcher=True, said="y\n\n")
+        assert 0 < out.index("led to the old name of its start file. Repaired:") < out.index(asks) and not old_files(p.tool) and \
+            os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(p.tool, mine[0])), "test 67, the shortcut is mended: it leads to %s\n%s" % (p.shortcut(), out)
+        # it cannot be mended (the folder is a temporary one): not asked
+        p = pc(tool="temp/Uploader", auto="1")
+        p.make_shortcut(os.path.join(p.tool, "Send my data.cmd"))
+        out = run(p, "the shortcut is not mended", launcher=True, said="y\n\n")
+        assert "and no new one was made" in out, "test 67, the shortcut is not mended:\n" + out
+        untouched(p, "the shortcut is not mended", out, before)
+        # automatic sending is off in the notes, and a shortcut to the old name is there all the same: not asked
+        p = pc()
+        p.make_shortcut(os.path.join(p.tool, "Send my data.cmd"))
+        untouched(p, "off, and a shortcut to the old name", run(p, "off, and a shortcut to the old name", launcher=True, said="y\n\n"), before)
+    return linked
 
 
 def check_watch_file(r):
@@ -3539,6 +3735,9 @@ def check(blob=None, reader=None, only=None, say=None, rules=None):
         for x in play:
             if x != "Windows":
                 part("auto", "automatic sending, %s, with stand-ins for the system's own tools" % x, check_auto, r, x)
+        part("names", "the list of the start files by their old names", check_old_prints)
+        for x in play:
+            part("names", "the start files by their old names, %s" % x, check_names, r, x)
         if "Windows" in play:
             part("background", "the file of the part that stays", check_watch_file, r)
             part("background", "the part that stays", check_background, r)

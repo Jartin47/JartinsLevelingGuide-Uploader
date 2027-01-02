@@ -431,7 +431,7 @@ class MadeUpPC:
         e = env(TEMP=self.at("temp"), TMP=self.at("temp"), TMPDIR=self.at("temp"), **self.more)
         if launcher:
             if not self.real_launcher():
-                e["JLG_LAUNCHER"] = "1"   # what a start file tells the script
+                e["JLG_LAUNCHER"] = "1" if launcher == "old" else "2"   # what a start file tells the script: by its old name, by its new one
             elif not WINDOWS:             # the start file looks for "pwsh" itself: it finds the one these tests use
                 e["PATH"] = os.path.dirname(powershell()) + os.pathsep + e.get("PATH", "")
         return e
@@ -445,8 +445,10 @@ class MadeUpPC:
         check_runs(self.runs, self.top)
         out = (r.stdout or "") + (r.stderr or "")
         if not self.windows:
+            # (in the list of the start files by their old names the two for Windows are named too: they lie there)
+            words = re.sub(r"(?m)^  (?:Send my data|Automatic sending on or off)\.cmd", "", out.replace(self.top, ""))
             for word in WINDOWS_WORDS:
-                assert word not in out.replace(self.top, ""), "the window of a %s says %r:\n%s" % (self.rules, word, out)
+                assert word not in words, "the window of a %s says %r:\n%s" % (self.rules, word, out)
         return r.returncode, out, list(Form.seen)
 
     def remembered(self):

@@ -100,6 +100,26 @@ $SwitchName = @{ Windows = 'Windows - Automatic sending on or off.cmd'; Mac = 'M
 # first of them, and a copy on this PC that it made holds both.
 $OldLauncher = 'Send my data.cmd'
 $OldSwitch = 'Automatic sending on or off.cmd'
+# All six start files by their old names, with the SHA-256 fingerprint each had in the versions named behind it.
+# These are all the versions that were released with those names, and a file whose fingerprint is not here is never
+# deleted (see Ask-OldFiles). tests/uploader_tests.py works the list out again from this repository's history.
+$OldFiles = [ordered]@{
+  'Send my data.cmd' = @(
+    '79bdd3069d7f9ec4d6f728f7f2a83da7061ed824c412fea9ffaa6fa5f8f8945e',   # 1.0
+    'f4729aca6fce36841a807efb07d80bc0531851f67fa86c13c402c264876476dc')   # 1.1.0, 1.2.0, 1.2.1, 1.4.0, 1.4.1
+  'Automatic sending on or off.cmd' = @(
+    'cab5c2a30deb9a7ba3e6e378d1135eba1f2f313e068e02458d09e492fcefb172',   # 1.0
+    '643cd07c81c973504e9ed7ceac412526844d293bb7154af5b884da4bebfa92ed',   # 1.1.0
+    '83fb70c8fb405c17b207d88647a12bb92f403bcddec357bdd03cdb8fe46aa6a5')   # 1.2.0, 1.2.1, 1.4.0, 1.4.1
+  'Send my data.command' = @(
+    '77c72c9ea970bb528095b2741d166a3800fa13c9da5c7e3914c78aa67ddb3b09')   # 1.4.0, 1.4.1
+  'Automatic sending on or off.command' = @(
+    '39c6d67ac3fcb1b43709d7cfa59f0ee4b9247bdd4551096345c16bec5ce83077')   # 1.4.0, 1.4.1
+  'Send my data.sh' = @(
+    '77c72c9ea970bb528095b2741d166a3800fa13c9da5c7e3914c78aa67ddb3b09')   # 1.4.0, 1.4.1
+  'Automatic sending on or off.sh' = @(
+    '39c6d67ac3fcb1b43709d7cfa59f0ee4b9247bdd4551096345c16bec5ce83077')   # 1.4.0, 1.4.1
+}
 # What starts the part that stays at sign-in on a Mac and on Linux: the name launchd knows it by on a Mac (its file
 # in Library/LaunchAgents is named so too), and the name of the systemd user service on Linux.
 $AgentName = 'com.github.jartin47.jartinslevelingguide-uploader'
@@ -2708,6 +2728,101 @@ function Tell-Watch($state) {
   Say ''
 }
 
+# ---------------------------------------------------------------- the start files by their old names
+# When this version is unzipped over version 1.4.1 or older, the start files by their old names stay in the folder
+# beside the new ones. "Send my data" names them and asks once whether to delete them. Only a typed yes does.
+#   - Only in a window that a start file by its NEW name opened: those set JLG_LAUNCHER to 2, the old ones to 1. An
+#     old .cmd file that is deleted while it runs cannot go on, and its window closes before anything was read.
+#   - Only in the folder this program runs from, and only when all six new files are there.
+#   - On Windows only when the Startup shortcut does not lead to an old name (any more): see Leads-Right.
+#   - Only a file that is as a released version had it ($OldFiles). Anything else by such a name stays.
+# The answer is remembered for this one folder, as "keepold.<fingerprint of the folder's name>", as long as one of
+# the files is still there. When nobody could answer, nothing is remembered.
+
+# A file's SHA-256 fingerprint. '' for a link, for a file that is empty or larger than any start file ever was, and
+# for one that cannot be read: none of these is a file a release brought.
+function File-Print([string]$path) {
+  try {
+    $i = Get-Item -LiteralPath $path -Force   # (a link is asked for by its kind: OneDrive's files look like links otherwise)
+    if ($i.LinkType -eq 'SymbolicLink' -or $i.Length -lt 1 -or $i.Length -gt 65536) { return '' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($path))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+  } catch { return '' }
+}
+
+# Windows: what does the Startup shortcut lead to, now that Repair-AutoStart is done? With automatic sending on it has
+# to lead to the new name; with it off there is none, or at least none that leads to an old name. (On a Mac and on
+# Linux nothing that starts automatic sending names a start file.)
+function Leads-Right($state) {
+  if ($OS -ne 'Windows') { return $true }
+  $lnk = Shortcut-Path
+  if (-not [System.IO.File]::Exists($lnk)) { return ($state['auto'] -ne '1') }
+  try { $leads = [string](New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath } catch { return $false }
+  if ($state['auto'] -eq '1') { return ($leads -ieq (Join $script:Base $LauncherName)) }
+  return ([System.IO.Path]::GetFileName($leads) -ine $OldLauncher)
+}
+
+function Ask-OldFiles($state) {
+  if ($Auto) { return }
+  if ($env:JLG_LAUNCHER -eq '1' -and [System.IO.File]::Exists((Join $PSScriptRoot $LauncherName))) {
+    Say ('You started this by its old name. From now on start "' + $LauncherName + '": it does the same.')
+    Say ''
+    return
+  }
+  if ($env:JLG_LAUNCHER -ne '2') { return }
+  $here = $PSScriptRoot
+  if ($Real -ne 'Linux') { $here = $here.ToLowerInvariant() }   # (Same-Path says why)
+  $key = 'keepold.' + (Short-Hash ($Utf8.GetBytes($here)))
+  if ($state[$key]) { return }
+  $old = @()     # what a release brought
+  $other = @()   # what has such a name and is something else
+  foreach ($n in $OldFiles.Keys) {
+    $new = @{ '.cmd' = 'Windows - '; '.command' = 'Mac - '; '.sh' = 'Linux - ' }[[System.IO.Path]::GetExtension($n)] + $n
+    if (-not [System.IO.File]::Exists((Join $PSScriptRoot $new))) { return }
+    $f = Join $PSScriptRoot $n
+    if (-not [System.IO.File]::Exists($f)) { continue }
+    if ($OldFiles[$n] -contains (File-Print $f)) { $old += $n } else { $other += $n }
+  }
+  if ($old.Count -eq 0 -or -not (Leads-Right $state)) { return }
+
+  Say 'In this folder there are still start files by their old names, from an older version. They are not needed any more:'
+  foreach ($n in $old) { Say ('  ' + $n) }
+  if (-not (Ask 'Delete these old files?' 'n')) {
+    if ($script:NoAnswer) { Say 'Nothing was deleted. This question comes again the next time.' }
+    else {
+      $state[$key] = '1'
+      Write-State $statePath $state
+      Say 'Nothing was deleted, and you are not asked again. You may delete them yourself whenever you like.'
+    }
+    Say ''
+    return
+  }
+  $stay = @()
+  foreach ($n in $old) {
+    $f = Join $PSScriptRoot $n
+    try {
+      if (-not [System.IO.File]::Exists($f)) { continue }
+      # (looked at once more: the question may have stood there for a while)
+      if ($OldFiles[$n] -notcontains (File-Print $f)) { throw 'it was changed just now' }
+      if ((New-Object System.IO.FileInfo($f)).IsReadOnly) { throw 'it is read-only' }   # somebody wanted to keep it
+      [System.IO.File]::Delete($f)
+    } catch { $stay += ($n + ' (' + $_.Exception.GetBaseException().Message + ')') }
+  }
+  if ($stay.Count -eq 0) { Say 'Deleted.' }
+  else {
+    if ($stay.Count -lt $old.Count) { Say 'Deleted, but not these:' } else { Say 'Nothing could be deleted:' }
+    foreach ($l in $stay) { Say ('  ' + $l) }
+    Say 'You may delete them yourself whenever you like. You are not asked again.'
+    $state[$key] = '1'
+    Write-State $statePath $state
+  }
+  if ($other.Count -gt 0) {
+    Say 'These have an old name too, but are not as an older version brought them. So they stay:'
+    foreach ($n in $other) { Say ('  ' + $n) }
+  }
+  Say ''
+}
+
 # ---------------------------------------------------------------- the run
 Say ("Jartin's Leveling Guide: send my data, version " + $Version)
 Say ''
@@ -2861,6 +2976,7 @@ if ($lastAuto.Count -gt 0 -and $lastAuto[0] -like '* | FAILED | *') {
 }
 Repair-AutoStart $st
 if (-not $Auto -and $st['auto'] -eq '1') { Write-State $statePath $st; Tell-Watch $st; Write-State $statePath $st }
+Ask-OldFiles $st   # (after the shortcut was mended)
 
 $url = $Endpoint
 if ($url -eq '') { $url = $FormUrl }

@@ -66,7 +66,7 @@ def check():
             return r.returncode, (r.stdout or "") + (r.stderr or "")
 
         def ran(out, what):
-            for line in ("edition=Core", "version=" + VERSION, "telemetry=1", "update=Off", "launcher=1", "args=one|two words",
+            for line in ("edition=Core", "version=" + VERSION, "telemetry=1", "update=Off", "launcher=2", "args=one|two words",
                          "told=" + os.path.join(tool, "powershell-" + VERSION, "pwsh")):   # the start file says which PowerShell it started
                 assert line in out.splitlines(), "%s: PowerShell did not say %r:\n%s" % (what, line, out)
 

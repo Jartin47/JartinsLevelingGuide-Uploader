@@ -26,7 +26,7 @@ SIZE="about 70 MB, and about 200 MB once it is unpacked"
 # not to. It is told not to.
 POWERSHELL_TELEMETRY_OPTOUT=1
 POWERSHELL_UPDATECHECK=Off
-JLG_LAUNCHER=1   # upload.ps1 sees by this that a start file started it
+JLG_LAUNCHER=2   # upload.ps1 sees by this that a start file by its new name started it (up to version 1.4.1 it was 1)
 export POWERSHELL_TELEMETRY_OPTOUT POWERSHELL_UPDATECHECK JLG_LAUNCHER
 
 sys=

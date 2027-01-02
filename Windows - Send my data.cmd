@@ -3,7 +3,8 @@ rem Jartin's Leveling Guide: sends the data codes the guide left in its saved fi
 rem What is sent, and what is not, is written at the top of upload.ps1 and in README.txt, both in this folder.
 title Jartin's Leveling Guide - send my data
 setlocal
-set "JLG_LAUNCHER=1"
+rem (2 tells upload.ps1 that a start file by its new name started it: those up to version 1.4.1 say 1)
+set "JLG_LAUNCHER=2"
 if exist "%~dp0upload.ps1" goto run
 if /i "%~1"=="-Auto" exit /b 2
 echo This file cannot work alone: upload.ps1 has to be beside it. Nothing was sent.
