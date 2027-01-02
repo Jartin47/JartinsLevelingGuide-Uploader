@@ -12,7 +12,7 @@ sending on GitHub's test machines, where no game is and nobody signs in. If you 
 good or bad, in the [issues](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/issues).
 
 ## Get it
-1. Download `JartinsLevelingGuide-Uploader-1.4.1.zip` from the
+1. Download `JartinsLevelingGuide-Uploader-1.4.2.zip` from the
    [latest release](https://github.com/Jartin47/JartinsLevelingGuide-Uploader/releases/latest) and unzip it
    (on Windows: right-click it, **Extract All**).
 2. Put the folder anywhere you like: your Desktop, your Documents, the game folder, another drive. The program
@@ -21,19 +21,19 @@ good or bad, in the [issues](https://github.com/Jartin47/JartinsLevelingGuide-Up
 
 ## Use it
 1. Play with the guide on, then log out of the game (or type `/reload`).
-2. Start it:
-   - **Windows:** double-click **Send my data**.
-   - **Mac:** double-click **Send my data.command**. The first time the Mac refuses to open it. Open System Settings,
-     **Privacy & Security**, scroll down and click **Open Anyway**. Or open Terminal, type `sh` and a space, drag
-     the file into the window and press Return.
-   - **Linux:** open a terminal in the folder and type `sh "Send my data.sh"`.
+2. Start it. Each file's name begins with the system it is for:
+   - **Windows:** double-click **Windows - Send my data.cmd** (Windows may leave out the `.cmd` when it shows it).
+   - **Mac:** double-click **Mac - Send my data.command**. The first time the Mac refuses to open it. Open System
+     Settings, **Privacy & Security**, scroll down and click **Open Anyway**. Or open Terminal, type `sh` and a
+     space, drag the file into the window and press Return.
+   - **Linux:** open a terminal in the folder and type `sh "Linux - Send my data.sh"`.
 3. The first time it says what it is about to send and asks. If it finds a combat log, it asks whether to send
    numbers from it too (damage, hits, misses, by spell and creature; no names). Then it asks whether to send by
    itself after you play.
 4. **Automatic sending on or off** asks three questions again, whenever you like, with nothing to type but y or n:
    sending by itself, the combat numbers, and the places where you saw a creature that walks around (see "What is
-   new in 1.4.1"). It is a double-click on Windows, `Automatic sending on or off.command` on a Mac, and
-   `sh "Automatic sending on or off.sh"` on Linux.
+   new in 1.4.1"). On Windows double-click `Windows - Automatic sending on or off.cmd`, on a Mac
+   `Mac - Automatic sending on or off.command`, and on Linux type `sh "Linux - Automatic sending on or off.sh"`.
 
 ## Automatic sending
 Nothing of it is set up before your yes. With a yes the program stays running in the background, from that moment
@@ -80,9 +80,9 @@ what to delete by hand if the folder went first.
 - `README.txt` has the details.
 
 ## What it is
-- `upload.ps1`, a PowerShell script, and its start files, two for each system: `Send my data` and `Automatic
-  sending on or off`, as `.cmd` for Windows, `.command` for a Mac and `.sh` for Linux (the `.command` and the
-  `.sh` of each are the same file). All are plain text: open them in Notepad or any text editor to read exactly
+- `upload.ps1`, a PowerShell script, and its start files, two for each system: `Windows - Send my data.cmd` and
+  `Windows - Automatic sending on or off.cmd`, the same two as `Mac - ... .command` for a Mac and as
+  `Linux - ... .sh` for Linux (the `.command` and the `.sh` of each are the same file). All are plain text: open them in Notepad or any text editor to read exactly
   what they do.
 - `README.txt` says what is sent (no character, account or realm names, no chat, gear or gold), where it
   goes, what automatic sending sets up and how to stop it. Read it first.
@@ -90,6 +90,18 @@ what to delete by hand if the folder went first.
 - `tests` holds the program's tests. They run at every push on Windows, on a Mac and on Linux
   (`.github/workflows/tests.yml`), with made-up game folders and a stand-in for the form. `python tests/run.py`
   runs them on your own computer. They are not in a release's zip.
+
+## What is new in 1.4.2
+- The six files you start have new names, with the system first, so that you see at once which ones are for you:
+  - `Windows - Send my data.cmd` and `Windows - Automatic sending on or off.cmd`
+  - `Mac - Send my data.command` and `Mac - Automatic sending on or off.command`
+  - `Linux - Send my data.sh` and `Linux - Automatic sending on or off.sh`
+- What the program does, asks and sends is the same as in 1.4.1.
+- If you had an older version and automatic sending is on: start the new **Send my data** once yourself. It looks
+  whether automatic sending starts the right files, and puts it right if not.
+- If you unzipped this version over the old folder, the files with the old names are still there. The program
+  deletes none of them, and they still work. You may delete them yourself, but only after you have started the new
+  **Send my data** once: until then a Windows shortcut for automatic sending still leads to the old name.
 
 ## What is new in 1.4.1
 - From its version 2.28.8 on the guide notes where you stood when you saw a creature one of your quests wants and

@@ -1,4 +1,4 @@
-Jartin's Leveling Guide: the uploader, version 1.4.1
+Jartin's Leveling Guide: the uploader, version 1.4.2
 ====================================================
 
 What this is
@@ -23,6 +23,16 @@ in a guild or a group of friends who runs this program brings in the data of eve
 It runs on Windows, and since version 1.4.0 on a Mac and on Linux. It is the same program on all three.
 On a Mac and on Linux it has NOT been tried with the real game yet: see "On a Mac" and "On Linux" below.
 
+The files you start
+-------------------
+There are two for each system, and each file's name begins with the system it is for:
+- Windows:   "Windows - Send my data.cmd"      and   "Windows - Automatic sending on or off.cmd"
+- A Mac:     "Mac - Send my data.command"      and   "Mac - Automatic sending on or off.command"
+- Linux:     "Linux - Send my data.sh"         and   "Linux - Automatic sending on or off.sh"
+Where this text says "Send my data" or "Automatic sending on or off", it means the one for your system. (Windows
+may leave out the ".cmd" when it shows the names.) If you had version 1.4.1 or older: see "What is new in version
+1.4.2" at the end.
+
 Where to put it
 ---------------
 Unzip it (right-click the zip, Extract All) and put the folder anywhere you like: your Desktop, your
@@ -41,7 +51,7 @@ from the new place: that puts the automatic sending right again.
 How to use it
 -------------
 1. Play with the guide on, then log out of the game (or type /reload).
-2. Double-click "Send my data" in this folder. (On a Mac and on Linux: see below.)
+2. Double-click "Windows - Send my data.cmd" in this folder. (On a Mac and on Linux: see below.)
 3. The first time it tells you what it is about to send and asks. Answer y to send.
 4. If you said yes to sending with version 1.4.0 or older, and the guide has noted places where you saw a
    creature that walks around, it asks once whether to send those too. Enter alone is a no.
@@ -50,11 +60,11 @@ How to use it
    that, the program says so and does not ask.)
 The window says each time what was found, what was sent, whether automatic sending is running, and what to do next.
 It stays open until you press a key.
-"Automatic sending on or off" in this folder asks three of these again, whenever you like: sending by itself, the
-combat numbers, and those places.
+"Windows - Automatic sending on or off.cmd" in this folder asks three of these again, whenever you like: sending by
+itself, the combat numbers, and those places.
 
 Windows may warn you before it runs a script that came from the internet: choose "More info", then "Run
-anyway". The programs here are plain text: open "Send my data.cmd" and "upload.ps1" in Notepad to read
+anyway". The programs here are plain text: open "Windows - Send my data.cmd" and "upload.ps1" in Notepad to read
 exactly what they do.
 
 On a Mac
@@ -63,17 +73,17 @@ Not yet tried with the real game. The author has no Mac. So far this was tested 
 and automatic sending with GitHub's Macs, where nobody signs in and no game is. If you run it, please tell how
 it went, good or bad: github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
 
-To start it: double-click "Send my data.command". A Terminal window opens and the program runs in it.
+To start it: double-click "Mac - Send my data.command". A Terminal window opens and the program runs in it.
 - The first time, the Mac refuses to open the file, because it came from the internet and Apple does not know
-  it. Then open System Settings, go to Privacy & Security, scroll down to the line about "Send my data.command",
-  and click "Open Anyway". After that a double-click works.
-- Or use Terminal, which needs none of that: open Terminal, type   sh   and a space, drag "Send my data.command"
-  into the window, and press Return.
+  it. Then open System Settings, go to Privacy & Security, scroll down to the line about
+  "Mac - Send my data.command", and click "Open Anyway". After that a double-click works.
+- Or use Terminal, which needs none of that: open Terminal, type   sh   and a space, drag
+  "Mac - Send my data.command" into the window, and press Return.
 - The Mac may ask whether Terminal may look into the folder (Desktop, Documents or Downloads). Say yes: the
   program has to read its own folder.
 
-"Automatic sending on or off.command" is started in the same way, and the first time the Mac refuses it in the
-same way. It asks whether to send by itself after you play, about the combat numbers, and about the places where
+"Mac - Automatic sending on or off.command" is started in the same way, and the first time the Mac refuses it in
+the same way. It asks whether to send by itself after you play, about the combat numbers, and about the places where
 you saw a creature that walks around. There is nothing to type but y or n.
 
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
@@ -90,12 +100,12 @@ game folders only, and automatic sending with GitHub's Linux machines, where nob
 you run it, please tell how it went, good or bad: github.com/Jartin47/JartinsLevelingGuide-Uploader/issues
 
 To start it: open a terminal in this folder and type
-    sh "Send my data.sh"
+    sh "Linux - Send my data.sh"
 (Some file managers also run the file on a double-click, or offer "Run in terminal". Many do not.)
 
 To switch automatic sending, the combat numbers or the places where you saw a creature that walks around on or
 off, type
-    sh "Automatic sending on or off.sh"
+    sh "Linux - Automatic sending on or off.sh"
 It asks the three questions again. There is nothing to type but y or n.
 
 The program needs PowerShell 7, which is Microsoft's own and free. See "PowerShell 7 on a Mac and on Linux".
@@ -159,16 +169,18 @@ What it does there:
 
 Automatic sending: what a yes sets up on Windows
 - One shortcut, "Jartins Leveling Guide - send my data", in your Startup folder. (To see that folder: press the
-  Windows key and R, type shell:startup and press Enter.) At sign-in it starts "Send my data" in this folder,
-  which starts the part that stays and closes again.
+  Windows key and R, type shell:startup and press Enter.) At sign-in it starts "Windows - Send my data.cmd" in
+  this folder, which starts the part that stays and closes again.
 - Only when this folder is on the network and you say yes to one more question: a copy of the program in
   %LOCALAPPDATA%\JartinsLevelingGuide\Uploader, which the shortcut then starts. The copy is upload.ps1,
-  "Send my data.cmd", "Automatic sending on or off.cmd", README.txt, LICENSE, and one small file, "This is a
-  copy.txt", by which the program knows the copy as its own.
-- To switch it off: double-click "Automatic sending on or off" and answer n. That ends the part that stays at
-  once, takes the shortcut away, and deletes that copy: the files just named, "combat-numbers-last-sent.txt"
-  if an automatic send wrote it there, and then the folder Uploader. Nothing else is deleted. The program's
-  notes, which lie beside that folder, stay (see "Changing your mind").
+  "Windows - Send my data.cmd", "Windows - Automatic sending on or off.cmd", README.txt, LICENSE, and one small
+  file, "This is a copy.txt", by which the program knows the copy as its own. If version 1.4.1 or older had put
+  its copy there before, the two start files by their old names, "Send my data.cmd" and "Automatic sending on or
+  off.cmd", stay in it beside the new ones.
+- To switch it off: double-click "Windows - Automatic sending on or off.cmd" and answer n. That ends the part
+  that stays at once, takes the shortcut away, and deletes that copy: the files just named (the two old names
+  too), "combat-numbers-last-sent.txt" if an automatic send wrote it there, and then the folder Uploader. Nothing
+  else is deleted. The program's notes, which lie beside that folder, stay (see "Changing your mind").
   The window says what became of the copy. It stays, or a part of it does, in these cases:
   - The part that stays is still busy when you answer. It ends as soon as it is done, and the copy is
     deleted then. (While a send is going, the window says to wait a minute, and changes nothing.)
@@ -200,8 +212,9 @@ Automatic sending: what a yes sets up on a Mac
 - Only when this folder is in Desktop, Documents or Downloads, in iCloud Drive or a folder of that kind, or on
   another disk: the Mac keeps programs that run in the background out of those folders, or asks about them again
   and again. So the program asks one more question: whether it may keep a copy of itself in your Library, in
-  Library/Application Support/JartinsLevelingGuide/Uploader. The copy is upload.ps1, "Send my data.command",
+  Library/Application Support/JartinsLevelingGuide/Uploader. The copy is upload.ps1, "Mac - Send my data.command",
   README.txt and LICENSE, and PowerShell 7 as well (about 200 MB) when the start file fetched it into this folder.
+  (If an older version's copy was there before, its "Send my data.command" stays in it until you switch off.)
   Automatic sending then runs from that copy. With a no there is no automatic sending from such a folder. Move
   the folder into your own folder (beside Desktop and Documents, not inside them) and it needs no copy.
 - With such a copy, automatic sending goes on when you move or delete this folder. Switch it off first.
@@ -209,14 +222,14 @@ Automatic sending: what a yes sets up on a Mac
   or "sh" may look into that folder. Say yes: without it the part that stays cannot see the guide's saved file,
   and "Send my data" then tells you that the guide has not saved anything that it can find. If you said no:
   System Settings, Privacy & Security, Files and Folders, and allow it there. Sending by hand still works.
-- To switch it off: start "Automatic sending on or off.command" and answer n. That ends the part that stays at
-  once, takes the file in LaunchAgents away (and the folder, when the program made it and nothing else is in
+- To switch it off: start "Mac - Automatic sending on or off.command" and answer n. That ends the part that stays
+  at once, takes the file in LaunchAgents away (and the folder, when the program made it and nothing else is in
   it), tells the Mac to forget it, and deletes the copy in your Library if there is one.
 - If you deleted this folder and did not switch it off first: without a copy, the part that stays ends within a
   few minutes and takes its file in LaunchAgents away itself. If it is not running then, the file does the same
   the next time the Mac starts it, and starts nothing. With a copy in your Library it goes on sending. To end
-  that, get the zip again and start "Automatic sending on or off.command". Or by hand: delete the one file in
-  Library/LaunchAgents named above, sign out and in again, and then delete the folder
+  that, get the zip again and start "Mac - Automatic sending on or off.command". Or by hand: delete the one file
+  in Library/LaunchAgents named above, sign out and in again, and then delete the folder
   Library/Application Support/JartinsLevelingGuide/Uploader.
   (To open your Library: in the Finder, hold the Option key, open the Go menu and choose Library.)
 - It takes this folder for deleted only when the folder it lay in is still there and holds something else. When
@@ -240,9 +253,9 @@ Automatic sending: what a yes sets up on Linux
   Where that is missing, the program says that sending by itself is not possible here, and does not ask.
 - A folder name with one of the letters " \ % $ in it cannot be written into such a file. The program says so
   and sets nothing up: move this folder, or give it a plainer name.
-- To switch it off: type   sh "Automatic sending on or off.sh"   and answer n. That ends the part that stays at
-  once, has systemd switch the service off, and takes the file and the link away, and the folders the program
-  made for them when nothing else is in them.
+- To switch it off: type   sh "Linux - Automatic sending on or off.sh"   and answer n. That ends the part that
+  stays at once, has systemd switch the service off, and takes the file and the link away, and the folders the
+  program made for them when nothing else is in them.
 - If you deleted this folder and did not switch it off first: the part that stays ends within a few minutes and
   takes its file and its link away itself. If it is not running then, the service does the same at the next
   sign-in, and starts nothing. (Folders that were made for the file stay, empty.) By hand it is the one file
@@ -355,8 +368,9 @@ page does; the author does not.
 
 Changing your mind
 ------------------
-- To stop the automatic sending: start "Automatic sending on or off" and answer n. (Windows: double-click it.
-  A Mac: "Automatic sending on or off.command". Linux:   sh "Automatic sending on or off.sh"   in a terminal.)
+- To stop the automatic sending: start "Automatic sending on or off" and answer n. (Windows: double-click
+  "Windows - Automatic sending on or off.cmd". A Mac: "Mac - Automatic sending on or off.command". Linux:
+  sh "Linux - Automatic sending on or off.sh"   in a terminal.)
   That ends it at once and takes away what was set up for it: see "Automatic sending" above for each system.
 - To stop the combat numbers: the same program asks about them next. Answer n.
 - To stop the places where you saw a creature that walks around, or to allow them after a no: the same program
@@ -376,6 +390,18 @@ Changing your mind
   taken away again. While automatic sending runs there is one more empty file beside uploader.txt.watch:
   uploader.txt.watch.one. Switching it off takes both away. If you delete uploader.txt there while automatic
   sending is on, the part that stays ends by itself within a few minutes, and takes away what starts it.
+
+What is new in version 1.4.2
+----------------------------
+- The six files you start have new names, with the system first, so that you see at once which ones are for you:
+  see "The files you start". What the program does, asks and sends is the same as in version 1.4.1.
+- If you had an older version and automatic sending is on: start the new "Send my data" once yourself. It looks
+  whether automatic sending starts the right files, and puts it right if not. (If it asks whether to keep a copy
+  on this PC or in your Library, where an older version is now: answer y, and the copy is the new version too.)
+- If you unzipped this version over the old folder, the files with the old names are still there, beside the new
+  ones. The program deletes none of them. They still work. You may delete them yourself, but only after you have
+  started the new "Send my data" once: until then a Windows shortcut for automatic sending still leads to the old
+  name. The old files are "Send my data" and "Automatic sending on or off", each as .cmd, .command and .sh.
 
 What is new in version 1.4.1
 ----------------------------
