@@ -924,6 +924,7 @@ def check_places(r, rules):
         # 53. nothing new: nothing goes, and nothing is asked
         out, sent = run(p, "test 53, nothing new")
         assert not sent and "Install %s: no new places since the last send." % pid in out and "Nothing to do now." in out, "test 53: %d request(s)\n%s" % (len(sent), out)
+        assert "| by hand | nothing new | Everything had been sent before." in runs(p), "test 53, the list of runs: %s" % runs(p)
 
         # 54. only the places are new: they go alone. Places that went before do not go a second time.
         put(save, walks=field("b2c3d4", more, creatures=5))
@@ -1042,6 +1043,20 @@ def check_places(r, rules):
         mem = p.remembered()
         assert not sent and alone not in out and mem.get("consent") == "1" and mem.get("walks") == "1", "test 58, the one question in this window, a yes: %s\n%s" % (mem, out)
         run(p, "test 58, switched off again", "-Setup", "-Answer", "n")
+        # ... but not after a no to the places: then the words before the one question say that they are not sent
+        # and that this program asks again. So it does, in this same window, whatever the one question is answered.
+        for what, said, consent, walks in (("a no to the one question", "ynnn", None, "0"), ("a yes to the one question, then a no", "yynn", "1", "0"),
+                                           ("a yes to the one question, then a yes", "yyny", "1", "1")):
+            p, save = pc(walks="0")
+            out, sent = run(p, "test 58, the one question in this window after a no to the places, %s" % what, "-Setup", "-Answer", said)
+            mem = p.remembered()
+            assert not sent and 'that walks around. "Automatic sending on or off" asks again.' in out and "A yes below is a yes to them too." not in out and \
+                alone in out and "So far your answer is no." in out and out.index("Not sent, because you said no to them") < out.index(alone), \
+                "test 58, the one question in this window after a no to the places, %s: what is said and asked:\n%s" % (what, out)
+            assert mem.get("consent") == consent and mem.get("walks") == walks, \
+                "test 58, the one question in this window after a no to the places, %s: the notes say %s\n%s" % (what, mem, out)
+            if consent:
+                run(p, "test 58, switched off again", "-Setup", "-Answer", "n")
         # the way that the words before the one question name, to send the rest without the places
         p, save = pc()
         out, sent = run(p, "test 58, a no to the places before anything was sent", "-Setup", "-Answer", "nnn")
@@ -1071,10 +1086,27 @@ def check_places(r, rules):
         out, sent = run(p, "test 59, the places alone and a no to them", "-Answer", "n")
         assert not sent and p.remembered().get("walks") == "0" and "| not sent | The places did not get a yes." in runs(p), \
             "test 59, the places alone and a no to them: %d request(s), %s, %s\n%s" % (len(sent), p.remembered(), runs(p), out)
+        # ... and the runs after that no: nothing is asked and nothing goes. The list of runs does not say of places
+        # that may not be sent that everything had been sent before: it has words of its own, which name no data.
+        held = "nothing new | Nothing to send but places, and those are not sent without a yes to them."
+        out, sent = run(p, "test 59, the places alone, the run after a no to them")
+        assert not sent and "Nothing to do now." in out and alone not in out and "| by hand | " + held in runs(p) and "Everything had been sent before." not in runs(p), \
+            "test 59, the places alone, the run after a no to them: %d request(s), %s\n%s" % (len(sent), runs(p), out)
         p, save = pc(codes=None, **before)   # ... and by itself without their yes: nothing goes, nothing is kept, nothing has failed
         out, sent = run(p, "test 59, the places alone, by itself, without their yes", "-Auto")
         assert not sent and out == "" and "walks" not in p.remembered() and "FAILED" not in runs(p), \
             "test 59, the places alone, by itself: %d request(s), %s, %s" % (len(sent), p.remembered(), runs(p))
+        assert "| by itself | " + held in runs(p) and "Everything had been sent before." not in runs(p), "test 59, the places alone, by itself: the list of runs says %s" % runs(p)
+        # ... a no to the places and no yes to sending yet: there is nothing that may go, so nothing is asked, and
+        # nothing is kept but what was there
+        p, save = pc(codes=None, walks="0")
+        out, sent = run(p, "test 59, the places alone, a no to them and no yes to sending yet")
+        mem = p.remembered()
+        assert not sent and "Nothing to do now." in out and "This sends the data the guide collected" not in out and alone not in out and \
+            "places for" not in out and "consent" not in mem and mem.get("walks") == "0" and not [k for k in mem if k.startswith("walks.")], \
+            "test 59, the places alone, a no to them and no yes to sending yet: %d request(s), %s\n%s" % (len(sent), mem, out)
+        assert "| by hand | " + held in runs(p) and "Everything had been sent before." not in runs(p), \
+            "test 59, the places alone, a no to them and no yes to sending yet: the list of runs says %s" % runs(p)
         put(save, "", None)   # neither an upload code nor places: as it always was
         out, sent = run(p, "test 59, neither an upload code nor places", code=2)
         assert not sent and "There is no upload code in the saved file yet" in out, "test 59, neither an upload code nor places:\n" + out

@@ -2167,7 +2167,7 @@ function Ask-AutoStart($state) {
     # send. Whoever switches automatic sending on before that is asked here: else the part that stays would have
     # nothing it may send, and the player would never be told.
     if ($state['consent'] -ne '1') {
-      $script:AskedFirst = $true   # its words name the places: this window does not ask about them once more (see -Setup)
+      $script:AskedFirst = $true   # its words name the places: this window asks about them once more only after a no to them (see -Setup)
       Say ''
       Say 'Before it can send by itself, the one question this program asks before it sends anything:'
       Tell-Sending (Form-Host) ([string]$state['walks'])
@@ -2835,8 +2835,10 @@ if ($Setup) {
   Ask-AutoStart $st
   Ask-Numbers $st
   # The places: asked about here whether or not there are some to send, so that the answer can be changed both ways.
-  # Not when the one question for the quest data and the places was asked in this same window: its words named them.
-  if (-not $script:AskedFirst) { Ask-Walks $st }
+  # Left out in one case: the one question for the quest data and the places was asked in this same window, and the
+  # answer to the places so far was not a no. Then its words named them, and its answer is the answer to them.
+  # After a no to them its words said that they are not sent and that this program asks again: so it does.
+  if (-not $script:AskedFirst -or $st['walks'] -eq '0') { Ask-Walks $st }
   Write-State $statePath $st
   Finish 0 '' ''
 }
@@ -2969,6 +2971,7 @@ foreach ($s in $found) {
 # waiting either, and the saved file is dealt with.
 $places = @()
 $held = @()   # the "walks.part" lines that stay in the notes after this run: see below
+$back = 0     # installs whose new places this run may not send: for the list of runs, when nothing else was to do
 foreach ($w in $walks) {
   $parts = @(([string]$st['walks.sent.' + $w['install']]).Split(' ') | Where-Object { $_ })
   $wasWhen = 0
@@ -2983,6 +2986,8 @@ foreach ($w in $walks) {
     } else {
       $places += $w
     }
+  } else {
+    $back++
   }
 }
 # The parts the form took of places that are not all sent yet are remembered only for places this run sends, or
@@ -3004,6 +3009,9 @@ if ($todo.Count -eq 0 -and $places.Count -eq 0) {
   if ($combat -eq 'sent') { Finish 0 'sent' ('Combat numbers, ' + $script:CombatWhy + '.') }
   if ($waiting -gt 0) { Finish 0 'waited' 'The last send was a moment ago.' }
   Say 'Nothing to do now. Play with the guide on, log out, and run this again.'
+  # Places that are new and may not be sent (after a no, or in a run by itself without their yes) were not "sent
+  # before": the list of runs says what is so. The word stays "nothing new", which the part that stays does not note.
+  if ($back -gt 0) { Finish 0 'nothing new' 'Nothing to send but places, and those are not sent without a yes to them.' }
   Finish 0 'nothing new' 'Everything had been sent before.'
 }
 
