@@ -950,6 +950,16 @@ def check_places(r, rules):
         assert sent == spots[1:] and placed(p) == "c3d4e5" and not [k for k in mem if k.startswith("walks.part.")], \
             "test 55, the run after a refused part: %d request(s), %s\n%s" % (len(sent), mem, out)
 
+        # (52 once more) the one question with no places in the saved file, an older guide's say: its words name
+        # them all the same, so the yes is one to them too, and places of a later day go without a second question
+        q, save = pc(places=None)
+        out, sent = run(q, "test 52, a first yes without places in the saved file", "-Answer", "yn")
+        assert sent == one and "A yes below is a yes to them too." in out and q.remembered().get("walks") == "1", \
+            "test 52, a first yes without places in the saved file: %d request(s), %s\n%s" % (len(sent), q.remembered(), out)
+        put(save, walks=field())
+        out, sent = run(q, "test 52, places of a later day")
+        assert sent == spots and alone not in out, "test 52, places of a later day: %d request(s)\n%s" % (len(sent), out)
+
     with r.case("tests 56 and 57"):
         # 56. a yes that 1.4.0 or older got never named the places. Its player is asked about them once: by hand
         #     only, and only when there are some to send. Enter alone is a no, and a no is not asked about again.
@@ -1088,6 +1098,11 @@ def check_places(r, rules):
                 assert sent == one and "Skipped, the places in it: " + why in out and alone not in out and not placed(p) and \
                     p.remembered().get("sent." + pid, "").split(" ")[0] == d and not [k for k in p.remembered() if k.startswith("walks.part.")], \
                     "test 60, %s (the places %s the upload code): %d request(s), %s\n%s" % (what, "before" if ahead else "after", len(sent), p.remembered(), out)
+        # the field is no table (a word stands where it should be): as if it were not there, and nothing is said of it
+        put(save, "6f0000", one, quests=989, walks=['["uploadWalks"] = false,'])
+        out, sent = run(p, "test 60, the field is no table")
+        assert sent == one and "Skipped" not in out and "places for" not in out and alone not in out and not placed(p), \
+            "test 60, the field is no table: %d request(s)\n%s" % (len(sent), out)
         # the file ends inside the places (the game is still writing it): they are left alone, the quest data goes
         whole = saved_file(pid, "6f0001", one, quests=990, walks=field())
         io.open(save, "w", encoding="utf-8", newline="").write(whole[:whole.index('["uploadWalks"]') + 200])
