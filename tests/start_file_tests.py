@@ -463,6 +463,24 @@ def check_switch_files(tmp, shell):
         os.remove(os.path.join(c.tool, [x for x in NAMES if x != only][0]))
         c.pwsh(c.at("bin"), "installed")
         started(c.run()[2], c, "installed", "-Setup")
+    #     ... and with a "Send my data" file of version 1.4.1 or older beside them, as when this version was unzipped over
+    #     that one's folder: a file by its old name is not what is started, and alone with upload.ps1 it is not enough
+    old = ("Send my data.command", "Send my data.sh")
+    for there in (True, False):
+        c = case(name=SWITCH[0])
+        for x in old:
+            script(os.path.join(c.tool, x), "#!/bin/sh\necho \"the old file was started\"\nexit 9\n")
+        if not there:
+            for x in NAMES:
+                os.remove(os.path.join(c.tool, x))
+        c.pwsh(c.at("bin"), "installed")
+        before = listing(c.tool), c.around()
+        code, out, noted = c.run()
+        assert "the old file was started" not in out and (listing(c.tool), c.around()) == before, "old and new names side by side: %d %s" % (code, out)
+        if there:
+            started(noted, c, "installed", "-Setup")
+        else:
+            assert code == 2 and not noted and "cannot work alone" in out, "the old names alone: %d %s" % (code, out)
     # 13. alone, as when it is started inside the zip: it says so, starts nothing and changes nothing
     for ps1, starts in ((False, True), (True, False)):
         c = case(name=SWITCH[0], ps1=ps1)

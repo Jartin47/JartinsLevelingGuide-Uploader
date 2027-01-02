@@ -9,8 +9,9 @@ auto.
 "background" is automatic sending on Windows, as players use it today, and can be run alone:
     python tests/run.py background
 "auto" is automatic sending on a Mac and on Linux, with stand-ins for the system's own tools (tests/stand_ins.py).
-"places" also runs the program as it was released before (1.4.0). git has to give it from this repository's own
-history: in a copy without that history (a zip of the files, a shallow clone) this part fails and says so.
+"places" also runs the program as it was released before (1.4.0), and "background" and "auto" update version 1.4.1 to
+this one. git has to give those from this repository's own history: in a copy without that history (a zip of the files,
+a shallow clone) these parts fail and say so.
 Two more parts are never run unless they are named, and are for GitHub's machines: real-fetch (tests/real_fetch.py),
 which fetches PowerShell from Microsoft's release on github.com, and real-auto (tests/real_auto.py), which has the
 system's own launchd or systemd start the part that stays, for the user who runs it.

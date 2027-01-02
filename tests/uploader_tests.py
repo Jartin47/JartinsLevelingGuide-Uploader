@@ -8,7 +8,8 @@ The parts: files, sending (tests 1 to 9), finding (10 to 18), combat (19 to 24),
 a creature that walks around was seen, and the program as it was released before, which git has to give),
 background (Windows: 25 to 34 and the file the part that stays writes), systems (a Mac and Linux: where the game and
 the notes are, what is asked), auto (a Mac and Linux: automatic sending, with stand-ins for the system's own tools,
-tests/stand_ins.py). Test 63, the places with the part that stays, is in "background" and in "auto".
+tests/stand_ins.py). Test 63, the places with the part that stays, is in "background" and in "auto". So is the update
+from version 1.4.1, whose start files had other names: 64 and 65 in "background", 66 in "auto" (git has to give 1.4.1).
 Windows' own rules need Windows; a Mac's and Linux' rules are run on every system, on made-up computers.
 """
 import datetime, io, os, plistlib, re, shutil, socket, subprocess, tempfile, threading, time, urllib.parse, zipfile
@@ -41,6 +42,19 @@ STARTS = {"Windows": PLAYER_FILES[:2], "Mac": (START_FILES[0], SWITCH_FILES[0]),
 # Windows: what the two were called up to version 1.4.1, by what they are called now
 WAS = {"Windows - Send my data.cmd": "Send my data.cmd", "Windows - Automatic sending on or off.cmd": "Automatic sending on or off.cmd"}
 NOW = dict((old, new) for new, old in WAS.items())
+# version 1.4.1 as it was released, the last one with the old names, as a player unpacked it: of each file the id git
+# gives its text, and that text's SHA-256 fingerprint
+RELEASED_141 = {
+    "upload.ps1": ("22e986ac5028fd1a1ca7896a34872f7ca6e68dbd", "eaccb9ef9991672368b14f07a360ca488687e7ddd73c778cb35a1a0c8488021c"),
+    "Send my data.cmd": ("7f45cd0d29cbc5239dc1fceb6f2d66961f4a3a0a", "f4729aca6fce36841a807efb07d80bc0531851f67fa86c13c402c264876476dc"),
+    "Automatic sending on or off.cmd": ("865c03bf96a2c650567ee8a34a63418ff1dd8fd4", "83fb70c8fb405c17b207d88647a12bb92f403bcddec357bdd03cdb8fe46aa6a5"),
+    "Send my data.command": ("dd11036be45344b5881a9f92bda37ef2e348cd06", "77c72c9ea970bb528095b2741d166a3800fa13c9da5c7e3914c78aa67ddb3b09"),
+    "Send my data.sh": ("dd11036be45344b5881a9f92bda37ef2e348cd06", "77c72c9ea970bb528095b2741d166a3800fa13c9da5c7e3914c78aa67ddb3b09"),
+    "Automatic sending on or off.command": ("66d45f5146339d6dabbf42031033ac580a56ea91", "39c6d67ac3fcb1b43709d7cfa59f0ee4b9247bdd4551096345c16bec5ce83077"),
+    "Automatic sending on or off.sh": ("66d45f5146339d6dabbf42031033ac580a56ea91", "39c6d67ac3fcb1b43709d7cfa59f0ee4b9247bdd4551096345c16bec5ce83077"),
+    "README.txt": ("2de69543005d0ae9cf869d43c7ded51853f7b379", "0550421fa07753b84e1ee924f21a6d035659e31ca90c42e01f9b66de8284b938"),
+    "LICENSE": ("f288702d2fa16d3cdf0035b15a9fcbc552cd88e7", "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986")}
+OLD_NAMES = sorted(n for n in RELEASED_141 if n not in PLAYER_FILES)   # its six start files
 
 
 class Round:
@@ -72,6 +86,31 @@ class Round:
 
 def raw(name):
     return io.open(os.path.join(SRC, name), "rb").read()
+
+
+def put_141(folder, *names):
+    """Puts version 1.4.1 into a folder, as it was released (see harness.released: the form's address is taken out of
+    the program): all nine files of its zip, or only those that are named."""
+    os.makedirs(folder, exist_ok=True)
+    for name in names or sorted(RELEASED_141):
+        at = os.path.join(folder, name)
+        if name == "upload.ps1":
+            io.open(at, "w", encoding="ascii", newline="").write(harness.released(*RELEASED_141[name]))
+        else:
+            io.open(at, "wb").write(harness.released_file(*RELEASED_141[name]))
+        if not WINDOWS and name.endswith((".command", ".sh")):
+            os.chmod(at, 0o755)   # as the zip marks them
+
+
+def unzip_over(p, new):
+    """What a player does who unzips this version over the folder of the old one: every file of the new one is put
+    there, and what has another name stays."""
+    shutil.copytree(new, p.tool, dirs_exist_ok=True)
+
+
+def old_files(folder):
+    """The six start files by their old names, those that are there, with what is in them."""
+    return dict((n, io.open(os.path.join(folder, n), "rb").read()) for n in OLD_NAMES if os.path.exists(os.path.join(folder, n)))
 
 
 def function_text(name):
@@ -1208,7 +1247,8 @@ def check_places(r, rules):
 def check_background(r):
     """Windows: with automatic sending on, one process stays, watches the saved file and sends when the game wrote it
     (tests 25 to 34, and 47 and 48: nothing is sent, and no run is started, before the yes to sending itself; and 50:
-    the copy of itself that the program keeps on the PC goes with automatic sending, and nothing else does).
+    the copy of itself that the program keeps on the PC goes with automatic sending, and nothing else does; and 64 and
+    65: the update from version 1.4.1, whose start files had other names).
 
     The times in here are the program's own, shortened (-Pace): it looks every second, a saved file has to stand still
     for 2 seconds, 6 seconds pass between two sends, and a failed send is tried again after 3. No check rests on this
@@ -1918,6 +1958,161 @@ def check_background(r):
         assert answers(Form.seen) == one and not about(), "test 63, without a line about the places: %d request(s), the notes say %s" % (sends(), p.remembered())
         off("without a line about the places")
 
+        # 64. (1.4.2) The six start files have new names. Version 1.4.1 sends by itself from the folder it was unpacked
+        #     into, its shortcut leads to "Send my data.cmd" there, and this version is unzipped over that folder: old and
+        #     new names lie side by side. The part that stays sees the new program and starts it. The old shortcut still
+        #     works, through the old start file. The first run by hand leads the shortcut to the new name and says what
+        #     it was. The old files are never touched, by nothing. The same once more when the player has deleted the
+        #     old files before that run: the shortcut leads nowhere then, and is mended in the same way.
+        version = re.search(r"(?m)^\$Version = '([\d.]+)'", raw("upload.ps1").decode("ascii")).group(1)
+        old_name = "Automatic sending is on, but its Startup shortcut led to the old name of its start file. Repaired: it starts "
+
+        def old_one(new):
+            """A made-up PC where version 1.4.1 sends by itself from the folder the player unpacked, started as at
+            sign-in. The program of this version lies in another folder (new). Gives the PC and that folder."""
+            q = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
+            os.makedirs(os.path.dirname(q.at(new)), exist_ok=True)
+            os.rename(q.tool, q.at(new))
+            put_141(q.tool)
+            q.make_shortcut(os.path.join(q.tool, "Send my data.cmd"))
+            q.save(digest)
+            code, out, reqs = q.run("-Auto", launcher=True)
+            assert code == 0 and out.strip() == "" and (stays(q) or {}).get("version") == "1.4.1", "test 64, version 1.4.1 at sign-in: %d %r\n%s" % (code, out, watch_text(q))
+            return q, q.at(new)
+
+        for deleted in (False, True):
+            what = "test 64, unzipped over version 1.4.1, the old files %s" % ("deleted" if deleted else "still there")
+            p, new = old_one("unzipped")
+            idle()
+            n = stays(p)["pid"]
+            unzip_over(p, new)
+            before = old_files(p.tool)
+            assert sorted(before) == OLD_NAMES and all(os.path.exists(os.path.join(p.tool, x)) for x in PLAYER_FILES), "%s: the folder holds %s" % (what, sorted(os.listdir(p.tool)))
+            until(what + ": the part that stays starts the new version", lambda: (stays(p) or {}).get("version") == version)
+            until(what + ": the old one has ended", lambda: not alive(n))
+            assert os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(p.tool, "Send my data.cmd")), "%s: nobody started it by hand, and the shortcut leads to %s" % (what, p.shortcut())
+            p.save("eeee64")
+            until(what + ": the new version sends by itself", lambda: sent_digest() == "eeee64")
+            idle()
+            if deleted:
+                for x in before:
+                    os.remove(os.path.join(p.tool, x))
+                before = {}
+            else:   # a sign-in: the old shortcut starts the old file, and that starts the program beside it
+                n = stays(p)["pid"]
+                end_by_force(n)
+                until(what + ": ended, as at the end of a day", lambda: not alive(n))
+                code, out, reqs = p.run("-Auto", launcher="old")
+                assert code == 0 and out.strip() == "" and (stays(p) or {}).get("version") == version, "%s, a sign-in by the old shortcut: %d %r\n%s" % (what, code, out, watch_text(p))
+                idle()
+            n = stays(p)["pid"]
+            code, out, reqs = p.run()
+            assert code == 0 and old_name + "this copy now." in out and "another copy" not in out and "a folder that is gone" not in out and \
+                "Automatic sending is running in the background, since" in out, "%s, by hand: %d\n%s" % (what, code, out)
+            assert os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(p.tool, "Windows - Send my data.cmd")) and stays(p)["pid"] == n, \
+                "%s, by hand: the shortcut leads to %s" % (what, p.shortcut())
+            out = p.run()[1]
+            assert "Repaired" not in out and "Automatic sending is running" in out, "%s: a good shortcut was called broken:\n%s" % (what, out)
+            there = listing(p.tool)
+            code, out, reqs = p.run("-Setup", "-Answer", "nn")
+            assert code == 0 and "nothing of it is running" in out and not p.shortcut(), "%s, switched off: %d\n%s" % (what, code, out)
+            until(what + ": its process", lambda: not alive(n))
+            assert listing(p.tool) == there and old_files(p.tool) == before, "%s: switched off, and the unpacked folder holds %s" % (what, sorted(os.listdir(p.tool)))
+
+        # ... and unpacked into a folder of its own, and started there once: it takes over from the older version as
+        #     every version does, and the old folder is left as it is
+        p, new = old_one("drives/D/Uploader 1.4.2")
+        idle()
+        n, there = stays(p)["pid"], listing(p.tool)
+        code, out, reqs = p.run(tool=new)
+        assert code == 0 and "its Startup shortcut led to another copy of this program. Repaired: it starts this copy now." in out and \
+            "Until now it ran from another copy, or an older version, of this program." in out and "It is running now" in out, "test 64, a folder of its own: %d\n%s" % (code, out)
+        until("test 64, a folder of its own: the old one has ended", lambda: not alive(n))
+        w = stays(p) or {}
+        assert w.get("version") == version and os.path.normcase(w.get("dir", "")) == os.path.normcase(new) and \
+            os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(new, "Windows - Send my data.cmd")), "test 64, a folder of its own: the shortcut leads to %s\n%s" % (p.shortcut(), watch_text(p))
+        assert listing(p.tool) == there, "test 64, a folder of its own: the old folder holds %s" % sorted(os.listdir(p.tool))
+        code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=new)
+        assert code == 0 and "nothing of it is running" in out and not p.shortcut() and listing(p.tool) == there, "test 64, a folder of its own, switched off: %d\n%s" % (code, out)
+
+        # 65. (1.4.2) A copy on the PC that version 1.4.1 made, for a folder on the network, holds the old names. This
+        #     version puts its own files beside them (after its question) and leads the shortcut to the new name. A no
+        #     deletes what the two versions put there, file by file, and the folder, and nothing else. (As in test 50
+        #     the program copies itself where Windows shows this PC's own disk as a network folder; else the test does.)
+        then = sorted(WAS.get(name, name) for name in whole)   # what a copy of version 1.4.1 holds
+
+        def copy_141(q, local):
+            """A copy as version 1.4.1 makes it, put there by the test, and automatic sending running from it."""
+            put_141(local, *[name for name in then if name != mark])
+            io.open(os.path.join(local, mark), "w", encoding="ascii", newline="").write("the test put this here, as the program does\r\n")
+            q.make_shortcut(os.path.join(local, "Send my data.cmd"))
+            q.remember(auto="1", **start())
+            code, out, reqs = q.run("-Auto", launcher=True, tool=local)
+            assert code == 0 and out.strip() == "", "test 65, version 1.4.1 starts from its copy: %d %r" % (code, out)
+
+        p = pc(**start())
+        p.save(digest)
+        new, local = p.at("unzipped"), p.at("state/Uploader")
+        os.rename(p.tool, new)
+        put_141(p.tool)
+        far = "\\\\localhost\\%s$%s" % (p.tool[0], p.tool[2:])
+        network = os.path.exists(os.path.join(far, "upload.ps1"))
+        if network:
+            code, out, reqs = p.run("-Setup", "-Answer", "yyn", tool=far)
+            assert code == 0 and "Copied" in out and "It is running now" in out, "test 65, version 1.4.1 makes its copy: %d\n%s" % (code, out)
+        else:
+            far = p.tool
+            copy_141(p, local)
+        assert sorted(os.listdir(local)) == then and (stays(p) or {}).get("version") == "1.4.1" and \
+            os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(local, "Send my data.cmd")), \
+            "test 65, the copy of version 1.4.1: it holds %s, the shortcut leads to %s\n%s" % (sorted(os.listdir(local)), p.shortcut(), watch_text(p))
+        idle()
+        n = stays(p)["pid"]
+        unzip_over(p, new)
+        if network:
+            code, out, reqs = p.run("-Answer", "y", tool=far)
+            assert code == 0 and "where version 1.4.1 is now" in out and "Copied." in out and old_name + "the copy on this PC now." in out and "It is running now" in out, \
+                "test 65, the copy is made anew: %d\n%s" % (code, out)
+        else:
+            for name in whole:
+                if name != mark:
+                    shutil.copy(os.path.join(new, name), local)
+            until("test 65: the part that stays starts the new version", lambda: (stays(p) or {}).get("version") == version)
+            code, out, reqs = p.run(tool=local)
+            assert code == 0 and old_name + "this copy now." in out, "test 65, by hand in the copy: %d\n%s" % (code, out)
+        until("test 65: the old one has ended", lambda: not alive(n))
+        both = sorted(set(whole) | set(then))
+        w = stays(p) or {}
+        assert sorted(os.listdir(local)) == both and w.get("version") == version and os.path.normcase(w.get("dir", "")) == os.path.normcase(local) and \
+            os.path.normcase(p.shortcut() or "") == os.path.normcase(os.path.join(local, "Windows - Send my data.cmd")), \
+            "test 65, the new copy: it holds %s, the shortcut leads to %s\n%s" % (sorted(os.listdir(local)), p.shortcut(), watch_text(p))
+
+        def taken(what, names, tool):
+            """A no to automatic sending, and what it took away: these files of the copy, its folder, the shortcut and
+            the file of the part that stays; nothing else, and nothing new but the list of runs."""
+            n = stays(p)["pid"]
+            p.write("state/keep me.txt", "beside the copy\r\n")
+            before = apart(p)
+            code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=tool)
+            assert code == 0 and "nothing of it is running" in out and "The copy of this program on this PC was deleted too:" in out and not os.path.exists(local), \
+                "test 65, %s, a no: %d\n%s" % (what, code, out)
+            until("test 65, %s: its process" % what, lambda: not alive(n))
+            gone, more = before - apart(p), apart(p) - before
+            ours = set(os.path.join(local, name) for name in names + [""]) | {p.lnk, p.state + ".watch"}
+            assert gone == ours and not more - {p.runs}, "test 65, %s: a no took away, or made, more than it may.\nGone that should be there: %s\nStill there: %s\nNew: %s" % (
+                what, sorted(gone - ours), sorted(ours - gone), sorted(more))
+
+        idle()
+        taken("old and new names in the copy", both, far)
+        # ... and a copy that is still version 1.4.1's own when this version switches automatic sending off
+        p = pc(**start())
+        p.save(digest)
+        local = p.at("state/Uploader")
+        copy_141(p, local)
+        idle()
+        assert sorted(os.listdir(local)) == then and stays(p)["version"] == "1.4.1", "test 65, the copy of version 1.4.1 alone: it holds %s\n%s" % (sorted(os.listdir(local)), watch_text(p))
+        taken("the old names alone in the copy", then, p.tool)
+
         # 34. the program on a network folder (this PC's own, by its network name, where Windows allows that)
         p = pc(consent="1", auto="1", **{"sent__" + pid: "%s 1" % digest})
         p.save(digest)
@@ -2113,7 +2308,8 @@ class Staying:
 
 
 def check_auto(r, rules):
-    """A Mac's and Linux' rules: automatic sending (tests 35 to 46).
+    """A Mac's and Linux' rules: automatic sending (tests 35 to 46, and 66: the update from version 1.4.1, whose start
+    files had other names).
 
     What is the program's own here: everything upload.ps1 does. It writes the file that starts it at sign-in, asks
     the system to start it, stays, watches, sends, ends, and takes away what it set up.
@@ -2702,6 +2898,90 @@ def check_auto(r, rules):
             s.looks(2)
             assert answers(Form.seen) == one and not about(), s.told("test 63, without a line about the places: %d request(s)" % sends())
             off("without a line about the places")
+
+        with r.case("test 66"):
+            # 66. (1.4.2) The six start files have new names (Windows' tests 64 and 65 are the same for Windows). What
+            #     starts automatic sending here names upload.ps1 and no start file. So when this version is unzipped
+            #     over version 1.4.1, the part that stays has the system start the new program, the file that starts it
+            #     is right as it is, and a run by hand finds nothing to mend. The old files are never touched.
+            def old_one(new, tool=odd, said="yn"):
+                """A made-up computer where version 1.4.1 sends by itself, switched on by its player; the program of
+                this version lies in another folder (new)."""
+                q, t = pc(tool=tool, consent="1", **{"sent__" + pid: "%s 1" % digest})
+                os.makedirs(os.path.dirname(q.at(new)), exist_ok=True)
+                os.rename(q.tool, q.at(new))
+                put_141(q.tool)
+                q.save(digest)
+                code, out, reqs = q.run("-Setup", "-Answer", said)
+                assert code == 0 and "It is running now" in out and (t.now() or {}).get("version") == "1.4.1", t.told("test 66, version 1.4.1 switched on: %d\n%s" % (code, out))
+                t.idle()
+                return q, t, q.at(new)
+
+            def entry_text():
+                return io.open(p.entry, encoding="utf-8", newline="").read()
+
+            def off_again(what, tool):
+                n = s.pid()
+                code, out, reqs = p.run("-Setup", "-Answer", "nn", tool=tool)
+                assert code == 0 and "nothing of it is running" in out, s.told("test 66, %s, switched off: %d\n%s" % (what, code, out))
+                s.gone(n, "test 66, %s, switched off" % what)
+                assert set_up(p) == [], s.told("test 66, %s: still there after it was switched off: %s" % (what, set_up(p)))
+                allowed_calls(p)
+
+            p, s, new = old_one("home/unzipped")
+            n, was = s.pid(), entry_text()
+            check_entry(p, p.tool, "1,1,2,6,3")
+            unzip_over(p, new)
+            before = old_files(p.tool)
+            assert sorted(before) == OLD_NAMES and all(os.path.exists(os.path.join(p.tool, x)) for x in PLAYER_FILES), "test 66: the folder holds %s" % sorted(os.listdir(p.tool))
+            s.until("test 66, unzipped over: the new version is started", lambda: (s.now() or {}).get("version") == version)
+            s.until("test 66, unzipped over: the old one has ended", lambda: not stand_ins.alive(n))
+            s.idle()
+            n = s.pid()
+            code, out, reqs = p.run()
+            assert code == 0 and "Automatic sending is running in the background, since" in out and "Repaired" not in out and "another copy" not in out, \
+                s.told("test 66, unzipped over, by hand: %d\n%s" % (code, out))
+            assert s.pid() == n and entry_text() == was, s.told("test 66, unzipped over: the file that starts it was changed, or the part that stays is another one")
+            p.system("login")
+            s.until("test 66, unzipped over: the one from before the sign-in is gone", lambda: not stand_ins.alive(n))
+            s.until("test 66, unzipped over: the system starts it at sign-in", lambda: (s.now() or {}).get("looked") and s.pid() != n)
+            assert (s.now() or {}).get("version") == version, s.told("test 66, unzipped over: which version the system started at sign-in")
+            s.idle()
+            code, out, reqs = p.run(launcher="old")   # the start file's old name starts the new program too
+            assert code == 0 and "send my data, version " + version in out and "Automatic sending is running" in out, s.told("test 66, by the old start file: %d\n%s" % (code, out))
+            assert old_files(p.tool) == before, "test 66: the old start files were touched: %s" % sorted(old_files(p.tool))
+            off_again("unzipped over", p.tool)
+            assert old_files(p.tool) == before, "test 66: switched off, and the old start files were touched: %s" % sorted(old_files(p.tool))
+
+            # ... and unpacked into a folder of its own, and started there once: it takes over as every version does
+            p, s, new = old_one("home/Games/another folder/JartinsLevelingGuide-Uploader")
+            n, there = s.pid(), listing(p.tool)
+            code, out, reqs = p.run(tool=new)
+            assert code == 0 and "led to another copy of this program, or to another PowerShell. Repaired: it starts this copy now." in out and \
+                "Until now it ran from another copy, or an older version, of this program." in out and "It is running now" in out, s.told("test 66, a folder of its own: %d\n%s" % (code, out))
+            s.until("test 66, a folder of its own: the old one has ended", lambda: not stand_ins.alive(n))
+            check_entry(p, new, "1,1,2,6,3")
+            assert (s.now() or {}).get("version") == version and same_file(s.now()["dir"], new), s.told("test 66, a folder of its own: which program stays")
+            s.idle()
+            off_again("a folder of its own", new)
+            assert listing(p.tool) == there, "test 66, a folder of its own: the old folder holds %s" % sorted(os.listdir(p.tool))
+
+            if mac:
+                # ... and a Mac's copy in the Library that version 1.4.1 made. Asked, and after a yes the new files lie
+                #     beside the old start file. The file that starts it is right as it is. Off takes the whole copy.
+                p, s, new = old_one("home/Downloads/unzipped", tool="home/Downloads/JartinsLevelingGuide-Uploader", said="yyn")
+                assert sorted(os.listdir(p.copy)) == ["LICENSE", "README.txt", "Send my data.command", "upload.ps1"], "test 66, the copy of version 1.4.1 holds %s" % sorted(os.listdir(p.copy))
+                n, was = s.pid(), entry_text()
+                unzip_over(p, new)
+                code, out, reqs = p.run("-Answer", "y")
+                assert code == 0 and "where version 1.4.1 is now" in out and "Copied." in out and "Repaired" not in out and "It is running now" in out, \
+                    s.told("test 66, the copy is made anew: %d\n%s" % (code, out))
+                s.until("test 66, the copy: the old one has ended", lambda: not stand_ins.alive(n))
+                assert sorted(os.listdir(p.copy)) == ["LICENSE", "Mac - Send my data.command", "README.txt", "Send my data.command", "upload.ps1"], \
+                    "test 66, the new copy holds %s" % sorted(os.listdir(p.copy))
+                assert (s.now() or {}).get("version") == version and same_file(s.now()["dir"], p.copy) and entry_text() == was, s.told("test 66, the copy: which program stays")
+                s.idle()
+                off_again("the copy", p.tool)
         return "the file's line run by the real /bin/sh" if not WINDOWS else "the file's line played in Python: Windows has no /bin/sh"
     finally:
         Form.hold.set()
